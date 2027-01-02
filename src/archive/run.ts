@@ -464,7 +464,8 @@ function* archiveSteps(
  */
 function keepUncommitted(config: ArchiveConfig, plans: readonly SourcePlan[]): void {
   const mirrored = plans.filter((plan) => plan.remove.length);
-  const untracked = new Set(git.untrackedFiles(config.repo, mirrored.map((plan) => plan.source.to)));
+  // On macOS git names a file in composed form (one character for "ö") and the folder may list it in the other one.
+  const untracked = new Set(git.untrackedFiles(config.repo, mirrored.map((plan) => plan.source.to)).map((rel) => rel.normalize("NFC")));
   if (!untracked.size) return;
   const matcher = createExcludeMatcher(config.exclude);
   for (const plan of mirrored) {
@@ -475,7 +476,7 @@ function keepUncommitted(config: ArchiveConfig, plans: readonly SourcePlan[]): v
     const copied = new Set([...plan.add, ...plan.modify].map((file) => file.rel));
     const inTheWay = new Set([...[...copied].flatMap(parents), ...(plan.renamed ?? [])]);
     const keep = new Set(plan.remove.filter((rel) => {
-      if (!untracked.has(rel) || inTheWay.has(rel) || parents(rel).some((dir) => copied.has(dir))) return false;
+      if (!untracked.has(rel.normalize("NFC")) || inTheWay.has(rel) || parents(rel).some((dir) => copied.has(dir))) return false;
       const inner = rel.slice(source.to.length + 1);
       return !leftOut(inner, false) && !parents(inner).some((dir) => leftOut(dir, true));
     }));

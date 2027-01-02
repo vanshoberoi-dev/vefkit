@@ -218,6 +218,9 @@ release notes can credit its author.
   value needs two digits, because code gives many constants a name in that way.
 - Claude Code pages no longer show colour codes (`[31m`) in tool results, or the
   `<artifact-view-context>` block the app puts in front of a prompt typed on an artifact.
+- `vefkit archive` on macOS: with `"mirror": true`, a file in the archive folder that was
+  never committed is kept for one run also when its name is stored in decomposed form
+  (`ö` as `o` and a mark, as in files from older disks). It was deleted for good.
 - `vefkit archive` stopped with "Maximum call stack size exceeded" when one source had
   more than about 120,000 new or changed files.
 - `vefkit archive` no longer deletes a file for good. With `"mirror": true` a file in an

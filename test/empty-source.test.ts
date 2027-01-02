@@ -96,6 +96,18 @@ test("a source that is a symlink is not called missing", { skip: process.platfor
   assert.throws(() => archive([{ from: link, to: "a" }, { from: broken, to: "b" }]), /link is a symlink, which is never followed: name the folder it points to\n.*broken is a symlink to a folder that does not exist/);
 });
 
+test("a file in decomposed form that Git has no copy of is kept for one run too", (t) => {
+  const { repo, src, archive } = setup(t);
+  writeFileSync(path.join(src, "a.md"), "a");
+  const own = path.join(repo, "notes", "o\u0308wn.md");
+  mkdirSync(path.dirname(own), { recursive: true });
+  writeFileSync(own, "mine");
+  assert.match(archive().out, /1 file in notes\/ is not in the source and not in Git/);
+  assert.ok(existsSync(own));
+  archive();
+  assert.ok(!existsSync(own));
+});
+
 test("mirror mode commits a file Git has no copy of before it deletes it", (t) => {
   const { repo, src, archive } = setup(t);
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
