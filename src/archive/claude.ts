@@ -119,7 +119,7 @@ function sentBlock(block: string): HarnessRecord | null {
   const sent = SENT.exec(block);
   if (!sent) return null;
   const close = `</${sent[1]}>`;
-  if (block.indexOf(close) !== block.length - close.length) return null;
+  if (!block.endsWith(close) || block.indexOf(close) !== block.length - close.length) return null;
   const name = / (?:from-)?name="([^"]+)"/.exec(sent[2]!)?.[1];
   let body = block.slice(sent[0].length, -close.length).trim();
   if (sent[1] === "agent-message" && HAND_BACK.test(body)) body = body.replace(HAND_BACK, "").replace(/^ {2}/gm, "");

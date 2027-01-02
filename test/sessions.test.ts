@@ -117,7 +117,7 @@ test("what Claude Code or another session wrote is not shown as typed by the use
 
   // typed by a person: text after the block, a mention, an unclosed tag, the same words from the model
   for (const typed of [task + " and then my question", "[Request interrupted by user] what does this mean?",
-    "<scheduled-task name=\"a\"> is the tag", "<bash-input>git status", "<bash-stdout>x</bash-stdout> why?"]) {
+    "<scheduled-task name=\"a\"> is the tag", "<scheduled-task>", "<bash-input>git status", "<bash-stdout>x</bash-stdout> why?"]) {
     assert.match(renderSession([user(typed)], 4096).toString(), /^## User$/m, typed);
   }
   const reply = JSON.stringify({ type: "assistant", message: { model: "m", content: [{ type: "text", text: "No response requested." }] } });
