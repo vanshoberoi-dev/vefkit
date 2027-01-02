@@ -3,7 +3,7 @@ import path from "node:path";
 import { ConfigError, type ArchiveConfig, type SessionFormat } from "../config.js";
 import { createExcludeMatcher, isProtectedPath } from "./exclude.js";
 import * as git from "./git.js";
-import { generatedMarkdown, markdownLabel, relativeLink, withoutClosingHashes } from "./markdown.js";
+import { generatedMarkdown, markdownLabel, ownText, relativeLink, withoutClosingHashes } from "./markdown.js";
 import { sessionTitle } from "./claude.js";
 import { sessionHeaders, sessionNames } from "./session-page.js";
 import { decodeText, maskSecrets, scanFile, type SecretFinding, type SecretRule } from "./secrets.js";
@@ -114,7 +114,7 @@ function title(rel: string, bytes: Buffer, rules?: readonly SecretRule[], decode
   if (/\.jsonl(?:\.|$)/i.test(base)) return base;
   const text = decodeText(bytes);
   if (text === null) return base;
-  return shorten(visible(generatedTitle(rel, text, rules, decodeDepth) ?? heading(text) ?? "")) || name;
+  return ownText(shorten(visible(generatedTitle(rel, text, rules, decodeDepth) ?? heading(text) ?? ""))) || name;
 }
 
 const GENERATED = (Object.keys(sessionNames) as SessionFormat[]).map((format) => ({ ...sessionHeaders(format), name: sessionNames[format] }));

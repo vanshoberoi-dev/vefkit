@@ -168,6 +168,8 @@ release notes can credit its author.
 - `vefkit archive` makes the page of a session again only when the session, the
   settings or the page changed. With 680 sessions (14.5 GB) a run after one more
   session takes 1.2 s instead of 9.2 s.
+- `vefkit archive` needs about half the memory when few sessions changed: 330 MB instead
+  of 600 MB for 680 sessions. `--index` no longer keeps the text of every file either.
 - `vefkit archive` needs less time for many files that cannot be checked as text: a
   first run over 50,000 files, half of them images, went from 62 to 38 seconds.
 - The secret scan is about a quarter faster on session transcripts: the

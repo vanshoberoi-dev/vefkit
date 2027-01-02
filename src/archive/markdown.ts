@@ -3,6 +3,9 @@ export function markdownLabel(value: string): string {
   return value.replace(/[\\[\]<>|&*~\x60]|(?<!\w)_|_(?!\w)/g, c => "&#" + c.charCodeAt(0) + ";");
 }
 
+/** A copy: a piece that is cut out of a string keeps the whole string in memory, here the text of a file. */
+export const ownText = (piece: string) => Buffer.from(piece, "utf16le").toString("utf16le");
+
 /** Encode the path components but keep the separators in a repo-relative URL. */
 export function relativeLink(rel: string): string {
   return "./" + rel.split("/").map(encodeURIComponent).join("/").replaceAll("(", "%28").replaceAll(")", "%29");

@@ -356,15 +356,11 @@ function* planSource(
         return !migrated;
       });
     }
-    const pages = new Map<SessionInput, PageResult>();
-    const jobs = pageJobs(config, source, inputs).filter(({ key, task }) => {
-      const page = cache?.find(source.to, task, path.join(destRoot, pagePath(source.sessionFormat, key.rel)));
-      if (page) pages.set(key, page);
-      return !page;
-    });
+    // A page that stays is read again when its turn comes: all of them at once can be hundreds of megabytes.
+    const jobs = pageJobs(config, source, inputs).filter(({ key, task }) =>
+      !cache?.find(source.to, task, path.join(destRoot, pagePath(source.sessionFormat, key.rel))));
     const done = yield { pages: jobs };
-    for (const [input, page] of done?.pages ?? []) pages.set(input, page);
-    planSessions(config, plan, destRoot, inputs, listFiles(destRoot), secretRules, pages, cache);
+    planSessions(config, plan, destRoot, inputs, listFiles(destRoot), secretRules, done?.pages, cache);
     return plan;
   }
 

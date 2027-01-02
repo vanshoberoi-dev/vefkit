@@ -1,6 +1,6 @@
 import { IMAGES_ONLY, isRecord, type PageHeading, SessionPage, sessionHeaders, sessionRecords, SessionSkip } from "./session-page.js";
 import { closeSync, openSync, readFileSync, readSync } from "node:fs";
-import { markdownLabel, relativeLink } from "./markdown.js";
+import { markdownLabel, ownText, relativeLink } from "./markdown.js";
 import { canUnpackZstd, unpack } from "./unpack.js";
 
 export const MAX_SESSION_BYTES = 1024 * 1024 * 1024;
@@ -265,7 +265,7 @@ export function sessionTitle(text: string): string {
 export function sessionEntry(name: string, content: Buffer, header = sessionHeaders().page): SessionEntry {
   const text = content.toString("utf8");
   const start = text.slice(header.length, header.length + 24);
-  const date = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(start) ? start : "Undated";
+  const date = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(start) ? ownText(start) : "Undated";
   const title = sessionTitle(text);
   return { name, date, title: [...title.slice(0, 240)].slice(0, 120).join(""), size: content.length };
 }

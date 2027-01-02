@@ -46,7 +46,7 @@ export function planSessions(
   inputs: SessionInput[],
   existing: string[],
   rules?: readonly SecretRule[],
-  /** pages that are already made; one that is missing is made here */
+  /** pages that are already made; one that is missing is taken from the archive or made here */
   pages?: Map<SessionInput, PageResult>,
   cache?: SessionCache,
 ): void {
@@ -102,7 +102,7 @@ export function planSessions(
     try {
       const task = jobs.get(input);
       if (!task) throw new SessionSkip("session exceeds 1 GiB");
-      const page = pages?.get(input) ?? renderPage(task, rules);
+      const page = pages?.get(input) ?? cache?.find(source.to, task, path.join(root, output)) ?? renderPage(task, rules);
       pages?.delete(input); // an unchanged page is not kept in memory
       cache?.keep(source.to, task, page);
       if ("skip" in page) throw new SessionSkip(page.skip, page.line);

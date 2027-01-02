@@ -54,7 +54,7 @@ again. 680 Claude Code sessions, 14.5 GB, with `"onSecret": "redact"`, measured 
 | run                        | 0.2.1 (one thread) |    now | peak MB now |
 | -------------------------- | -----------------: | -----: | ----------: |
 | first, 761 files written   |             32.9 s | 14.5 s |        1539 |
-| one session changed        |                  - |  1.2 s |         569 |
+| one session changed        |                  - |  1.2 s |         330 |
 | the same without that file |             28.8 s |  9.2 s |        1384 |
 
 A smaller run, `scan --staged` and standard input stay on one thread. The report

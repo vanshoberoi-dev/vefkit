@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { version } from "../version.js";
+import { generatedMarkdown } from "./markdown.js";
 import type { SecretsConfig } from "./secrets.js";
+import { sessionHeaders } from "./session-page.js";
 import type { PageResult, PageTask } from "./session-render.js";
 
 /** In the git directory of the archive repo, so it is never committed and every clone has its own. */
@@ -36,7 +38,8 @@ export class SessionCache {
   private readonly maker: string;
   private readonly sources: Record<string, CachedSource>;
   private readonly stamps = new Map<string, string>();
-  private readonly renewed = new Set<string>();
+  /** what this run knows, apart from `sources`, which is still asked about the sessions that follow */
+  private readonly renewed: Record<string, CachedSource> = Object.create(null);
 
   constructor(gitDir: string, secrets: SecretsConfig | undefined) {
     this.file = path.join(gitDir, SESSION_CACHE_FILE);
@@ -68,28 +71,26 @@ export class SessionCache {
     if (known?.stamp !== stamp || !known.masked) return undefined;
     try {
       if (!lstatSync(archived).isFile()) return undefined;
-      const content = readFileSync(archived);
-      return sha256(content) === known.page ? { content, masked: known.masked } : undefined;
+      // as it was written: a checkout with core.autocrlf has other line ends
+      const content = generatedMarkdown(readFileSync(archived), sessionHeaders(task.format).page);
+      return content && sha256(content) === known.page ? { content, masked: known.masked } : undefined;
     } catch {
       return undefined; // not in the archive
     }
   }
 
-  /** Remembers a page of this run. What earlier runs knew about the source is dropped with the first one. */
+  /** Remembers a page of this run. What earlier runs knew about the source is not saved again. */
   keep(to: string, task: PageTask, page: PageResult): void {
-    if (!this.renewed.has(to)) {
-      this.renewed.add(to);
-      this.sources[to] = { settings: settingsOf(task), pages: Object.create(null) };
-    }
+    const source = (this.renewed[to] ??= { settings: settingsOf(task), pages: Object.create(null) });
     const stamp = this.stamps.get(task.file);
     if (!stamp || "skip" in page) return;
-    this.sources[to]!.pages[task.file] = { stamp, page: sha256(page.content), masked: page.masked };
+    source.pages[task.file] = { stamp, page: sha256(page.content), masked: page.masked };
   }
 
   save(): void {
     const temporary = `${this.file}.${process.pid}.tmp`;
     try {
-      writeFileSync(temporary, JSON.stringify({ maker: this.maker, sources: this.sources }), { mode: 0o600 });
+      writeFileSync(temporary, JSON.stringify({ maker: this.maker, sources: { ...this.sources, ...this.renewed } }), { mode: 0o600 });
       renameSync(temporary, this.file);
     } catch {
       rmSync(temporary, { force: true }); // the next run is slow, which is no reason to fail this one

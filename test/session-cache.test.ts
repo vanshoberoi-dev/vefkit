@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -124,4 +125,42 @@ test("only a page that would come out the same is taken from the archive", (t) =
   fresh.keep("x", task, { content, masked: {} });
   fresh.save();
   assert.equal(again().find("x", task, page), undefined);
+});
+
+test("a run reads only the sessions that changed, also after a checkout with other line ends", (t) => {
+  const { session, page, run } = setup(t);
+  const others = ["two", "three", "four"].map((name) => path.join(path.dirname(session), name + ".jsonl"));
+  for (const other of others) {
+    writeFileSync(other, row("user", "Prompt of " + path.basename(other)));
+    utimesSync(other, LONG_AGO, LONG_AGO);
+  }
+  const opened: string[] = [];
+  const open = fs.openSync;
+  t.mock.method(fs, "openSync", (...args: Parameters<typeof open>) => {
+    if (String(args[0]).endsWith(".jsonl")) opened.push(path.basename(String(args[0])));
+    return open(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const read = () => {
+    opened.length = 0;
+    run();
+    return opened.sort();
+  };
+  assert.deepEqual(read(), ["four.jsonl", "one.jsonl", "three.jsonl", "two.jsonl"]);
+  assert.deepEqual(read(), []);
+  appendFileSync(others[0]!, row("assistant", "Done"));
+  utimesSync(others[0]!, LONG_AGO, LONG_AGO);
+  assert.deepEqual(read(), ["two.jsonl"]);
+  assert.deepEqual(read(), []);
+
+  // core.autocrlf
+  writeFileSync(page, readFileSync(page, "utf8").replaceAll("\n", "\r\n"));
+  assert.deepEqual(read(), []);
+  writeFileSync(page, readFileSync(page, "utf8").replace("harbour", "castle"));
+  assert.deepEqual(read(), ["one.jsonl"]);
+  assert.match(readFileSync(page, "utf8"), /harbour/);
 });
