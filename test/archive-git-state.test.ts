@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { readBlobs, stagedFiles } from "../src/archive/git.js";
 import { runArchive } from "../src/archive/run.js";
 import { parseArchiveConfig } from "../src/config.js";
 
@@ -119,4 +120,17 @@ test("a push that another machine came before says to pull", (t) => {
   // and that is what works, with the commit that stayed here
   assert.match(b.archive({ pull: true, push: true }), /✓ pulled[^]*No changes to commit[^]*✓ pushed/);
   assert.deepEqual(b.subjects(), ["b: sync 1 file (+1 ~0 -0)", "a: sync 1 file (+1 ~0 -0)"]);
+});
+
+test("a staged file comes with the id its content is read by", (t) => {
+  const repo = mkdtempSync(path.join(tmpdir(), "vefkit-staged-id-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  writeFileSync(path.join(repo, "a.md"), "staged");
+  execFileSync("git", ["add", "a.md"], { cwd: repo });
+  execFileSync("git", ["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},module`], { cwd: repo });
+  writeFileSync(path.join(repo, "a.md"), "changed later");
+  const [file, module] = stagedFiles(repo);
+  assert.equal(readBlobs(repo, [file!.id]).get(file!.id)?.toString(), "staged");
+  assert.deepEqual([module!.kind, module!.id], ["submodule", ""]);
 });

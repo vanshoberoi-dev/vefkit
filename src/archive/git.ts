@@ -304,6 +304,8 @@ export interface StagedFile {
   kind: "file" | "symlink" | "submodule" | "unmerged";
   /** size in bytes of the staged content; 0 unless `kind` is "file" */
   size: number;
+  /** git object id of the staged content, for `readBlobs`; "" unless `kind` is "file" */
+  id: string;
 }
 
 /** The top folder of the work tree that holds `cwd`. Throws GitError outside one. */
@@ -326,18 +328,17 @@ export function stagedFiles(cwd: string): StagedFile[] {
   const out = git(cwd, ["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "--no-relative", "--diff-filter=AMTU", "-z"]);
   const fields = out.split("\0");
   const files: StagedFile[] = [];
-  const blobs: { file: StagedFile; id: string }[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     // ":<old mode> <new mode> <old id> <new id> <status>", then the path
     const [, mode, , id, status] = fields[i]!.split(" ");
     const kind = status === "U" ? "unmerged" : mode === "120000" ? "symlink" : mode === "160000" ? "submodule" : "file";
-    const file: StagedFile = { path: fields[i + 1]!, kind, size: 0 };
+    const file: StagedFile = { path: fields[i + 1]!, kind, size: 0, id: kind === "file" ? id! : "" };
     files.push(file);
-    if (kind === "file") blobs.push({ file, id: id! });
   }
+  const blobs = files.filter((file) => file.kind === "file");
   if (blobs.length) {
-    const sizes = blobSizes(cwd, blobs.map((b) => b.id));
-    blobs.forEach(({ file }, i) => {
+    const sizes = blobSizes(cwd, blobs.map((file) => file.id));
+    blobs.forEach((file, i) => {
       file.size = sizes[i]!;
     });
   }
