@@ -11,7 +11,7 @@ import {
   parseSize,
   type ExcludeMatcher,
 } from "../archive/exclude.js";
-import { GitError, stagedBytes, stagedFiles, workTreeRoot } from "../archive/git.js";
+import { GitError, readBlobs, stagedFiles, workTreeRoot, type StagedFile } from "../archive/git.js";
 import { formatSkippedSummary } from "../archive/run.js";
 import {
   allowPatterns,
@@ -446,6 +446,30 @@ export async function scanPathsParallel(
   return scanPaths(paths, cwd, exclude, asArchive, gitignore, onUnsupported, onNotice, rules, decodeDepth, secrets, { done }, maxSize);
 }
 
+/** Content of staged files held in memory at a time. */
+const STAGED_BATCH = parseSize("32MB");
+
+/**
+ * Reads staged files with one git process for many of them: one each takes
+ * longer than the check itself. Ask for the files in the order they are given.
+ */
+function stagedReader(cwd: string, files: readonly StagedFile[]): (file: StagedFile) => Buffer {
+  let held = new Map<string, Buffer>();
+  return (file) => {
+    if (!held.has(file.id)) {
+      const ids = new Set<string>();
+      let bytes = 0;
+      for (const next of files.slice(files.indexOf(file))) {
+        if (ids.size && bytes + next.size > STAGED_BATCH) break;
+        ids.add(next.id);
+        bytes += next.size;
+      }
+      held = readBlobs(cwd, [...ids]);
+    }
+    return held.get(file.id)!;
+  };
+}
+
 /**
  * Runs the secret rules on what `git commit` is about to record: the staged
  * content of every added or changed file in the repo, never the files on disk.
@@ -477,7 +501,9 @@ export function scanStaged(
   };
   const result: ScanResult = { scanned: 0, skipped: [], secrets: [], unscanned: [], suppressed: 0 };
   const files: string[] = [];
-  for (const staged of stagedFiles(cwd)) {
+  const all = stagedFiles(cwd);
+  const read = stagedReader(cwd, all.filter((f) => f.kind === "file" && f.size <= MAX_FILE_SIZE && !excludedBy(f.path)));
+  for (const staged of all) {
     const abs = path.join(root, staged.path);
     // always relative ("../a.md" from a subfolder): an absolute path would end up in a baseline
     const file = path.relative(cwd, abs);
@@ -496,7 +522,7 @@ export function scanStaged(
     } else if (staged.size > MAX_FILE_SIZE) {
       notChecked(tooLarge(staged.size));
     } else {
-      const buf = stagedBytes(cwd, staged.path);
+      const buf = read(staged);
       const found = scanBytes(buf, MAX_FILE_SIZE, true, rules, decodeDepth);
       if (isClaudeSettingsPath(staged.path) && !secrets?.disabledRules.includes(CLAUDE_PERMISSION_RULE_ID)) {
         const checked = checkClaudeSettings(buf, {

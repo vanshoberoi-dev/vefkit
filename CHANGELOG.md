@@ -316,6 +316,8 @@ release notes can credit its author.
   in the editor; vefkit always accepted it.
 - Secret scan: a shell variable in the password of a URL
   (`postgresql://$DB_USER:$DB_PASSWORD@host`) is no longer reported.
+- `vefkit scan --staged` starts git a few times instead of once per file. The first commit
+  of a folder with 3000 files took 34 seconds in a hook, now less than one.
 - `vefkit doctor`: the last line counts every note on screen. With a session
   folder open to others and a repo without a remote it said `1 note to look at`
   under two lines marked `!`.

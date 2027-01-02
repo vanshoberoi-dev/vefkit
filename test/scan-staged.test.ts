@@ -209,3 +209,14 @@ test("a file with an unresolved conflict is listed as not checked", async () => 
   assert.doesNotMatch(out, /clean/);
   assert.match(out, /a\.md {2}\(unresolved merge conflict\)/);
 });
+
+test("many staged files, equal ones and more than one batch of them, are each checked", async () => {
+  const dir = repo();
+  const filler = "nothing to see here\n".repeat(450_000); // 9 MB, so that the files do not fit in one batch
+  for (let i = 0; i < 5; i++) writeFileSync(path.join(dir, `big${i}.md`), `${i}\n${filler}${i % 2 ? `token ${FAKE_TOKEN}\n` : ""}`);
+  for (let i = 0; i < 40; i++) writeFileSync(path.join(dir, `same${i}.md`), i < 20 ? `token ${FAKE_TOKEN}\n` : "");
+  git(dir, "add", "-A");
+  const { code, out } = await run(dir);
+  assert.equal(code, 1);
+  assert.match(out, /22 findings in 22 files\. 45 files scanned, 0 skipped/);
+});
