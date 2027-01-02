@@ -245,20 +245,6 @@ export function ignoredFiles(repo: string, paths: readonly string[]): string[] {
   return git(repo, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...paths]).split("\0").filter(Boolean);
 }
 
-/** The bytes git would commit for a staged path (`git show :path`, from the index, not the working tree). */
-export function stagedBytes(repo: string, rel: string): Buffer {
-  try {
-    return execFileSync("git", ["-c", "core.quotepath=false", "show", `:0:${rel}`], {
-      cwd: repo,
-      stdio: ["ignore", "pipe", "pipe"],
-      maxBuffer: 64 * 1024 * 1024,
-    });
-  } catch (err) {
-    const e = err as { stderr?: Buffer | string; message: string };
-    throw new GitError(`git show failed for ${rel}: ${String(e.stderr || e.message).trim()}`);
-  }
-}
-
 /** Size in bytes of each object, or 0 for one git does not have. One process, and nothing is read into memory. */
 export function blobSizes(repo: string, ids: readonly string[]): number[] {
   if (ids.length === 0) return [];

@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, test } from "node:test";
 import { main } from "../src/cli.js";
 import { scanCommand } from "../src/commands/scan.js";
-import { GitError, pullRebase, push, stagedBytes } from "../src/archive/git.js";
+import { GitError, pullRebase, push, readBlobs } from "../src/archive/git.js";
 import { runArchive } from "../src/archive/run.js";
 import { redactText, SECRET_RULES, scanText, setRedactionRules, type SecretRule, type SecretsConfig } from "../src/archive/secrets.js";
 import { ConfigError, findConfigFile, parseConfig, type ArchiveConfig } from "../src/config.js";
@@ -223,7 +223,7 @@ test("config and git error messages never print a secret in a path or message", 
     execFileSync("git", ["remote", "add", "origin", `file://${remote.startsWith("/") ? "" : "/"}${remote}`], { cwd: repo });
     const gitErrorCases: (() => unknown)[] = [
       () => pullRebase(repo),
-      () => stagedBytes(repo, sample.line),
+      () => readBlobs(repo, [sample.line]),
       () => {
         throw new GitError(`git commit failed: fatal: pathspec '${sample.line}' did not match any files`);
       },
@@ -292,7 +292,7 @@ test("custom rules are masked in config and git errors", () => {
     assertNoSecretInOutput([err.message], CUSTOM_SECRET);
     return true;
   });
-  assert.throws(() => stagedBytes(repo, CUSTOM_SECRET), (err: unknown) => {
+  assert.throws(() => readBlobs(repo, [CUSTOM_SECRET]), (err: unknown) => {
     assert.ok(err instanceof GitError, String(err));
     assertNoSecretInOutput([err.message], CUSTOM_SECRET);
     return true;
