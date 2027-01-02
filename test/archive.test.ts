@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import {
+import fs, {
   chmodSync,
   utimesSync,
   existsSync,
@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { deflateRawSync, gzipSync } from "node:zlib";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir, hostname } from "node:os";
 import path from "node:path";
 import { beforeEach, test } from "node:test";
@@ -21,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { createExcludeMatcher } from "../src/archive/exclude.js";
 import { GitError } from "../src/archive/git.js";
 import { buildCommitMessage, formatSkippedSummary, runArchive } from "../src/archive/run.js";
-import { assertNoDestSymlinks, planArchive, SymlinkError, walkSource, type SkippedEntry } from "../src/archive/sync.js";
+import { applyPlan, assertNoDestSymlinks, planArchive, scanPlan, SymlinkError, walkSource, type SkippedEntry } from "../src/archive/sync.js";
 import { main } from "../src/cli.js";
 import { archiveCommand } from "../src/commands/archive.js";
 import { isStarterSources, STARTER_CONFIG } from "../src/commands/init.js";
@@ -1466,4 +1467,47 @@ test("a plan with more files than a call can have arguments is checked for symli
   const add = Array.from({ length: 150_000 }, (_, i) => ({ rel: `s/${i}`, dest: path.join(config.repo, "s", String(i)), size: 1, src: "x" }));
   assert.doesNotThrow(() =>
     assertNoDestSymlinks(config, [{ source: config.sources[0]!, missing: false, add, modify: [], remove: [], unchanged: 0, skipped: [] }]));
+});
+
+test("a file, a folder or a session deleted during the run is left out, a missing source is not", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "vefkit-gone-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const [src, talks, repo] = [path.join(root, "src"), path.join(root, "talks"), path.join(root, "arc")];
+  for (const dir of [path.join(src, "sub"), path.join(talks, "p"), repo]) mkdirSync(dir, { recursive: true });
+  for (const name of ["a.md", "b.md", "c.md", "listed.md", "sub/x.md"]) writeFileSync(path.join(src, name), name);
+  const line = JSON.stringify({ type: "user", message: { content: "Hello" } });
+  for (const name of ["one", "two"]) writeFileSync(path.join(talks, "p", name + ".jsonl"), line);
+  const config = parseArchiveConfig({ sources: [{ from: src, to: "s" }, { from: talks, to: "t", sessions: "markdown" }] }, repo, root, {});
+
+  // deleted right after the folder was listed, and right before the session is read
+  const list = fs.readdirSync;
+  const open = fs.openSync;
+  const remove = (name: string) => rmSync(path.join(root, name), { recursive: true, force: true });
+  t.mock.method(fs, "readdirSync", ((dir: string, options: object) => {
+    const found = list(dir, options as { withFileTypes: true });
+    if (dir === src) ["src/listed.md", "src/sub"].forEach(remove);
+    return found;
+  }) as typeof fs.readdirSync);
+  t.mock.method(fs, "openSync", ((file: string, ...rest: [string]) => {
+    if (file.endsWith("one.jsonl")) remove("talks/p/one.jsonl");
+    return open(file, ...rest);
+  }) as typeof fs.openSync);
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const plans = planArchive(config);
+  const added = () => plans.flatMap((plan) => plan.add.map((file) => file.rel));
+  assert.deepEqual(added(), ["s/a.md", "s/b.md", "s/c.md", "t/p/two.session.md", "t/p/INDEX.md"]);
+  assert.deepEqual(plans[1]!.skipped, [{ rel: "p/one.jsonl", reason: "session deleted during the run", conversion: true }]);
+
+  remove("src/b.md");
+  assert.deepEqual(scanPlan(plans, undefined, config.maxFileSize).secrets, []);
+  assert.deepEqual(added(), ["s/a.md", "s/c.md", "t/p/two.session.md", "t/p/INDEX.md"]);
+  remove("src/c.md");
+  applyPlan(config, plans);
+  assert.deepEqual(readdirSync(path.join(repo, "s")), ["a.md"]);
+
+  assert.throws(() => walkSource(path.join(root, "nowhere"), createExcludeMatcher([]), 100, () => {}, []), /cannot read .*nowhere/);
 });

@@ -5,10 +5,10 @@ import { generatedMarkdown } from "./markdown.js";
 import { MAX_SESSION_BYTES, renderIndex, sessionEntry, typedInClaude, type SessionEntry } from "./claude.js";
 import { recordSession, sessionCoverage } from "./session-coverage.js";
 import { sessionHeaders, SessionSkip } from "./session-page.js";
-import { renderPage, type PageResult } from "./session-render.js";
+import { renderPage, type PageResult, type PageTask } from "./session-render.js";
 import { typedInCodex } from "./transcripts.js";
 import { maskSecrets, type SecretRule } from "./secrets.js";
-import type { SourcePlan } from "./sync.js";
+import { wasDeleted, type SourcePlan } from "./sync.js";
 import type { PageJob } from "../scan-pool.js";
 import type { SessionCache } from "./session-cache.js";
 
@@ -95,6 +95,13 @@ export function planSessions(
   const maskedPages = new Map<string, Record<string, number>>();
   const exposed = new Set<string>();
 
+  const make = (task: PageTask) => {
+    try {
+      return renderPage(task, rules);
+    } catch (err) {
+      throw wasDeleted(err, task.file) ? new SessionSkip("session deleted during the run") : err;
+    }
+  };
   const jobs = new Map(pageJobs(config, source, inputs).map(({ key, task }) => [key, task]));
   for (const input of inputs) {
     const { rel } = input;
@@ -102,7 +109,7 @@ export function planSessions(
     try {
       const task = jobs.get(input);
       if (!task) throw new SessionSkip("session exceeds 1 GiB");
-      const page = pages?.get(input) ?? cache?.find(source.to, task, path.join(root, output)) ?? renderPage(task, rules);
+      const page = pages?.get(input) ?? cache?.find(source.to, task, path.join(root, output)) ?? make(task);
       pages?.delete(input); // an unchanged page is not kept in memory
       cache?.keep(source.to, task, page);
       if ("skip" in page) throw new SessionSkip(page.skip, page.line);

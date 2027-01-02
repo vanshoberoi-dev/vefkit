@@ -221,6 +221,8 @@ release notes can credit its author.
 - `vefkit archive` on macOS: with `"mirror": true`, a file in the archive folder that was
   never committed is kept for one run also when its name is stored in decomposed form
   (`ö` as `o` and a mark, as in files from older disks). It was deleted for good.
+- `vefkit archive` goes on when a file, a folder or a session is deleted while it runs,
+  such as the temporary file of an editor. One such file ended the run with an error.
 - `vefkit archive` stopped with "Maximum call stack size exceeded" when one source had
   more than about 120,000 new or changed files.
 - `vefkit archive` no longer deletes a file for good. With `"mirror": true` a file in an

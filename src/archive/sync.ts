@@ -98,6 +98,9 @@ function sameContent(a: string, b: string): boolean {
   return readFileSync(a).equals(readFileSync(b));
 }
 
+/** True when reading `file` failed because it was deleted since it was listed. A folder in use has such files all the time. */
+export const wasDeleted = (err: unknown, file: string) => (err as NodeJS.ErrnoException).code === "ENOENT" && !lstatIfAny(file);
+
 /** The error for a path the walk cannot get at, with the system's code kept for callers that look at it. */
 function unreadable(abs: string, err: NodeJS.ErrnoException): NodeJS.ErrnoException {
   const code = err.code ?? "error";
@@ -149,6 +152,8 @@ export function walkSource(
     try {
       entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     } catch (err) {
+      // the source folder itself has to be there: without it every file would count as deleted
+      if (!onUnreadableDir && relDir && wasDeleted(err, dir)) return;
       if (!onUnreadableDir) throw unreadable(dir, err as NodeJS.ErrnoException);
       onUnreadableDir(relDir, err as NodeJS.ErrnoException, "dir");
       return;
@@ -187,6 +192,7 @@ export function walkSource(
       try {
         stat = lstatSync(abs);
       } catch (err) {
+        if (!onUnreadableDir && wasDeleted(err, abs)) continue;
         // the folder lists its names but does not let this user in (mode 644, say)
         if (!onUnreadableDir) throw unreadable(abs, err as NodeJS.ErrnoException);
         onUnreadableDir(rel, err as NodeJS.ErrnoException, "file");
@@ -465,12 +471,20 @@ export function scanPlan(
 ): ScanResult {
   const result: ScanResult = { secrets: [], allowed: [], unscanned: [] };
   for (const plan of plans) {
+    const deleted = new Set<PlannedFile>();
     for (const file of [...plan.add, ...plan.modify]) {
       const allowed = isAllowed(file.rel);
       if (allowed) result.allowed.push(file.rel);
       if (allowed && !onFile) continue;
       const ready = done?.get(file);
-      const content = ready && !onFile ? undefined : (file.content ?? readFileSync(file.src));
+      let content: Buffer | undefined;
+      try {
+        if (!ready || onFile) content = file.content ?? readFileSync(file.src);
+      } catch (err) {
+        if (!wasDeleted(err, file.src!)) throw err;
+        deleted.add(file);
+        continue;
+      }
       if (content) onFile?.(file.rel, content);
       if (allowed) continue;
       // A session page is transcript text: a marker in it was not put there by
@@ -479,6 +493,9 @@ export function scanPlan(
       if (scan.unscanned) result.unscanned.push({ rel: file.rel, reason: scan.unscanned });
       if (scan.findings.length) result.secrets.push({ rel: file.rel, file: file.src ?? file.rel, findings: scan.findings });
     }
+    if (!deleted.size) continue;
+    plan.add = plan.add.filter((file) => !deleted.has(file));
+    plan.modify = plan.modify.filter((file) => !deleted.has(file));
   }
   return result;
 }
@@ -563,8 +580,14 @@ export function applyPlan(config: ArchiveConfig, plans: readonly SourcePlan[]): 
         writeFileSync(file.dest, file.content, { mode: 0o600 });
         continue;
       }
-      copyFileSync(file.src, file.dest);
-      const srcStat = lstatSync(file.src);
+      let srcStat;
+      try {
+        copyFileSync(file.src, file.dest);
+        srcStat = lstatSync(file.src);
+      } catch (err) {
+        if (!wasDeleted(err, file.src)) throw err;
+        continue; // the next run sees it as deleted
+      }
       if (process.platform !== "win32") {
         // The archive stores notes and logs, not programs: never carry over
         // executable bits. Private sources (no read bit for group or others)
