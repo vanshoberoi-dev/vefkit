@@ -168,6 +168,8 @@ release notes can credit its author.
 - `vefkit archive` makes the page of a session again only when the session, the
   settings or the page changed. With 680 sessions (14.5 GB) a run after one more
   session takes 1.2 s instead of 9.2 s.
+- `vefkit archive` needs less time for many files that cannot be checked as text: a
+  first run over 50,000 files, half of them images, went from 62 to 38 seconds.
 - The secret scan is about a quarter faster on session transcripts: the
   slowest rules look for a cheap part of what they match before the whole pattern
   runs, and a long name is no longer decoded as base64 to the end.
@@ -212,6 +214,8 @@ release notes can credit its author.
 - `generic-secret` also reads `token := "…"` (Go), `'password' => '…'` (PHP, Ruby),
   `token: String = "…"` (a declared type) and `define('DB_PASSWORD', '…')`. There the
   value needs two digits, because code gives many constants a name in that way.
+- `vefkit archive` stopped with "Maximum call stack size exceeded" when one source had
+  more than about 120,000 new or changed files.
 - `vefkit archive` no longer deletes a file for good. With `"mirror": true` a file in an
   archive folder that the source does not have was deleted even when it was never
   committed, such as your own file in a folder you chose as `"to"`, or one you had just

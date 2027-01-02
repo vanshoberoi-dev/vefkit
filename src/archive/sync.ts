@@ -526,8 +526,7 @@ export function assertNoDestSymlinks(config: ArchiveConfig, plans: readonly Sour
   for (const plan of plans) {
     if (plan.missing) continue;
     const destRoot = path.join(config.repo, plan.source.to);
-    const targets = [destRoot, ...plan.remove.map((rel) => path.join(config.repo, rel))];
-    targets.push(...[...plan.add, ...plan.modify].map((file) => file.dest));
+    const targets = [destRoot, ...plan.remove.map((rel) => path.join(config.repo, rel)), ...[...plan.add, ...plan.modify].map((file) => file.dest)];
     for (const target of targets) {
       const symlink = firstSymlinkBelow(config.repo, target);
       if (symlink) {

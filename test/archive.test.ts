@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { createExcludeMatcher } from "../src/archive/exclude.js";
 import { GitError } from "../src/archive/git.js";
 import { buildCommitMessage, formatSkippedSummary, runArchive } from "../src/archive/run.js";
-import { planArchive, SymlinkError, walkSource, type SkippedEntry } from "../src/archive/sync.js";
+import { assertNoDestSymlinks, planArchive, SymlinkError, walkSource, type SkippedEntry } from "../src/archive/sync.js";
 import { main } from "../src/cli.js";
 import { archiveCommand } from "../src/commands/archive.js";
 import { isStarterSources, STARTER_CONFIG } from "../src/commands/init.js";
@@ -1458,3 +1458,12 @@ test(
     }
   },
 );
+
+test("a plan with more files than a call can have arguments is checked for symlinks", (t) => {
+  const repo = mkdtempSync(path.join(tmpdir(), "vefkit-many-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const config = parseArchiveConfig({ sources: [{ from: path.join(repo, "src"), to: "s" }] }, path.join(repo, "arc"), repo, {});
+  const add = Array.from({ length: 150_000 }, (_, i) => ({ rel: `s/${i}`, dest: path.join(config.repo, "s", String(i)), size: 1, src: "x" }));
+  assert.doesNotThrow(() =>
+    assertNoDestSymlinks(config, [{ source: config.sources[0]!, missing: false, add, modify: [], remove: [], unchanged: 0, skipped: [] }]));
+});

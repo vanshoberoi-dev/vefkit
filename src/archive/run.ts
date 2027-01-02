@@ -647,15 +647,18 @@ function* archiveRepo(
     input: { blob: change.blob },
     honorMarkers: !config.sources.some((s) => s.sessions && change.path.startsWith(`${s.to}/`)),
   }));
+  // by path: filtering the list once per file took 20 of 60 seconds for 25,000 images
+  const unscanned = new Map(result.unscanned.map((u) => [u.rel, u]));
   const checked = scanStagedHere(jobs, config, rules, (yield { scan: jobs })?.scans);
   for (const change of toCheck) {
     const file = path.join(config.repo, change.path);
     const scan = checked.get(change)!;
     result.suppressed += scan.suppressed;
-    result.unscanned = result.unscanned.filter((u) => u.rel !== change.path);
-    if (scan.unscanned) result.unscanned.push({ rel: change.path, reason: scan.unscanned });
+    unscanned.delete(change.path);
+    if (scan.unscanned) unscanned.set(change.path, { rel: change.path, reason: scan.unscanned });
     if (scan.findings.length) result.secrets.push({ rel: change.path, file, findings: scan.findings });
   }
+  result.unscanned = [...unscanned.values()];
   if (result.secrets.length) {
     git.unstage(config.repo, targets);
     printSecrets(report, result, true);
