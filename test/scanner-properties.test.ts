@@ -61,6 +61,8 @@ function buildSamples(): Record<string, Sample> {
     "webhook-secret": { text: "whs" + "ec_" + rep(MIXED, 32) },
     "cloudflare-token": { text: "cfut_" + rep(MIXED, 40) },
     "npm-token": { text: "npm" + "_" + rep(MIXED, 36) },
+    "notion-token": { text: "ntn" + "_" + rep("0123456789", 11) + rep(MIXED, 35) },
+    "linear-key": { text: "lin" + "_api_" + rep(MIXED, 40) },
     "databricks-token": { text: "da" + "pi" + rep("0123456789abcdef", 32) },
     "vault-token": { text: "hv" + "s." + rep(MIXED, 24) },
     "tailscale-key": { text: "tskey-" + "auth-" + rep("k123456CNTRL", 12) + "-" + rep(MIXED, 20) },
@@ -98,6 +100,10 @@ function buildSamples(): Record<string, Sample> {
       secret: urlPassword,
     },
     "generic-secret": { text: `const apiKey = "${genericValue}";`, secret: genericValue },
+    "named-secret": { text: `<add key="DbPassword" value="${genericValue}" />`, secret: genericValue },
+    "code-secret": { text: `$db = new PDO($dsn, $user, '${genericValue}');`, secret: genericValue },
+    "connection-password": { text: `Server=db;User Id=sa;Password=${genericValue};`, secret: genericValue },
+    "config-secret": { text: `password: ${genericValue}`, secret: genericValue },
     "env-secret": { text: `APP_TOKEN=${genericValue}`, secret: genericValue },
   };
   const out: Record<string, Sample> = {};

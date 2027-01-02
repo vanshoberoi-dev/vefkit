@@ -67,7 +67,7 @@ test("every invalid secrets config is a ConfigError that names the field", () =>
     [[], /"secrets" must be an object/],
     [{ disabled: [] }, /secrets\.disabled is not a known option/],
     [{ disabledRules: "jwt" }, /secrets\.disabledRules must be an array/],
-    [{ disabledRules: ["jwtt"] }, /"jwtt" is not a built-in rule \(did you mean "jwt"\?\)\n {2}rules: .*github-token/],
+    [{ disabledRules: ["jwtt"] }, /"jwtt" is not a built-in rule \(did you mean "jwt"\?\)\n {2}"vefkit rules" lists them/],
     [{ rules: {} }, /secrets\.rules must be an array/],
     [{ rules: ["x"] }, /secrets\.rules\[0\] must be an object/],
     [rule({ id: undefined }), /secrets\.rules\[0\]\.id is required/],
@@ -180,13 +180,13 @@ test("an invalid secrets config stops archive and scan with exit code 2", async 
   assert.equal(errors.filter((line) => /secrets\.rules\[0\]\.pattern \(rule "acme-key"\)/.test(line)).length, 2);
 });
 
-test("the schema and the README describe the secrets section", () => {
+test("the schema and docs/secret-scan.md describe the secrets section", () => {
   const schema = JSON.parse(readFileSync("schema/vefkit.config.schema.json", "utf8")) as {
     properties: { secrets: { properties: Record<string, { items?: { properties?: object } }> } };
   };
   assert.deepEqual(Object.keys(schema.properties.secrets.properties), ["disabledRules", "allowPatterns", "rules"]);
   assert.deepEqual(Object.keys(schema.properties.secrets.properties.rules!.items!.properties!), ["id", "description", "pattern", "flags"]);
-  const readme = readFileSync("README.md", "utf8");
+  const readme = readFileSync("docs/secret-scan.md", "utf8");
   const example = /"secrets": \{[\s\S]*?\n  \}/.exec(readme)![0];
   const parsed = parseSecretsConfig((JSON.parse(`{${example}}`) as { secrets: unknown }).secrets);
   assert.deepEqual(parsed.disabledRules, ["jwt"]);
@@ -199,11 +199,12 @@ const rep = (part: string, n: number) => part.repeat(n);
 // assembled at runtime, like every token-shaped value in the tests
 const SAMPLE_AWS = "AKIA" + "IOSFODNN7" + "EXAMPLE";
 const REAL_AWS = "AKIA" + rep("Q7ZX2M4N", 2);
-const ENC_VALUE = "ENC[" + "AES256_GCM,data:" + rep("a1B2c3", 6) + "]";
+// a marker of a team's own tool, which the built-in rules do not know
+const ENC_VALUE = "SEALED[" + "v2,data:" + rep("a1B2c3", 6) + "]";
 
 test("allowPatterns: a match drops the finding, no match keeps it, an empty list changes nothing", () => {
   const text = `api_key = "${ENC_VALUE}"\napi_key = "${"Zq8Kp3" + "Wx9Lm2" + "Vb7Nc4" + "Td5Yh6"}"`;
-  const rules = buildSecretRules({ disabledRules: [], allowPatterns: ["^ENC\\["], rules: [] });
+  const rules = buildSecretRules({ disabledRules: [], allowPatterns: ["^SEALED\\["], rules: [] });
   assert.deepEqual(scanText(text, rules).map((f) => f.line), [2]);
   assert.deepEqual(scanText(text, buildSecretRules({ disabledRules: [], allowPatterns: [], rules: [] })).map((f) => f.line), [1, 2]);
   assert.deepEqual(scanText(text).map((f) => f.line), [1, 2]);
@@ -248,7 +249,7 @@ test("sample filter: a documented sample is let through, a lookalike is still a 
 test("sample filter and allowPatterns are counted; scan and archive print and report the count", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "vefkit-allow-scan-"));
   write(path.join(dir, "notes/a.md"), `aws ${SAMPLE_AWS}\nenc api_key = "${ENC_VALUE}"\nreal ${REAL_AWS}\n`);
-  write(path.join(dir, "vefkit.config.json"), JSON.stringify({ secrets: { allowPatterns: ["^ENC\\["] } }));
+  write(path.join(dir, "vefkit.config.json"), JSON.stringify({ secrets: { allowPatterns: ["^SEALED\\["] } }));
 
   const plain = await run(scanCommand, dir, ["notes"]);
   assert.equal(plain.code, 1);
@@ -269,7 +270,7 @@ test("sample filter and allowPatterns are counted; scan and archive print and re
   assert.equal(clean.code, 0);
   assert.match(clean.out, /clean/);
 
-  const { repo } = archive({ allowPatterns: ["^ENC\\["] }, { "a.md": `aws ${SAMPLE_AWS}\nenc api_key = "${ENC_VALUE}"\n` });
+  const { repo } = archive({ allowPatterns: ["^SEALED\\["] }, { "a.md": `aws ${SAMPLE_AWS}\nenc api_key = "${ENC_VALUE}"\n` });
   const archived = await run(archiveCommand, repo);
   assert.equal(archived.code, 0);
   assert.match(archived.out, /2 findings let through by the built-in sample filter or secrets\.allowPatterns/);

@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, test } from "node:test";
 import { main } from "../src/cli.js";
 import { scanCommand } from "../src/commands/scan.js";
-import { GitError, pullRebase, push, stagedBytes } from "../src/archive/git.js";
+import { GitError, pullRebase, push, readBlobs } from "../src/archive/git.js";
 import { runArchive } from "../src/archive/run.js";
 import { redactText, SECRET_RULES, scanText, setRedactionRules, type SecretRule, type SecretsConfig } from "../src/archive/secrets.js";
 import { ConfigError, findConfigFile, parseConfig, type ArchiveConfig } from "../src/config.js";
@@ -60,6 +60,8 @@ function buildSamples(): Record<string, RuleSample> {
     "webhook-secret": whole("whs" + "ec_" + rep(MIXED, 32)),
     "cloudflare-token": whole("cfut_" + rep(MIXED, 40)),
     "npm-token": whole("npm" + "_" + rep(MIXED, 36)),
+    "notion-token": whole("ntn" + "_" + rep("0123456789", 11) + rep(MIXED, 35)),
+    "linear-key": whole("lin" + "_api_" + rep(MIXED, 40)),
     "databricks-token": whole("da" + "pi" + rep("0123456789abcdef", 32)),
     "vault-token": whole("hv" + "s." + rep(MIXED, 24)),
     "tailscale-key": whole("tskey-" + "auth-" + rep("k123456CNTRL", 12) + "-" + rep(MIXED, 20)),
@@ -98,6 +100,10 @@ function buildSamples(): Record<string, RuleSample> {
       secret: urlPassword,
     },
     "generic-secret": { line: `const apiKey = "${genericValue}";`, secret: genericValue },
+    "named-secret": { line: `<add key="DbPassword" value="${genericValue}" />`, secret: genericValue },
+    "code-secret": { line: `$db = new PDO($dsn, $user, '${genericValue}');`, secret: genericValue },
+    "connection-password": { line: `Server=db;User Id=sa;Password=${genericValue};`, secret: genericValue },
+    "config-secret": { line: `password: ${genericValue}`, secret: genericValue },
     "env-secret": { line: `APP_TOKEN=${genericValue}`, secret: genericValue },
   };
 }
@@ -132,6 +138,10 @@ test("every built-in rule has a redaction sample", () => {
   }
   for (const id of [
     "generic-secret",
+    "config-secret",
+    "named-secret",
+    "connection-password",
+    "code-secret",
     "env-secret",
     "url-credentials",
     "private-key",
@@ -215,7 +225,7 @@ test("config and git error messages never print a secret in a path or message", 
     execFileSync("git", ["remote", "add", "origin", `file://${remote.startsWith("/") ? "" : "/"}${remote}`], { cwd: repo });
     const gitErrorCases: (() => unknown)[] = [
       () => pullRebase(repo),
-      () => stagedBytes(repo, sample.line),
+      () => readBlobs(repo, [sample.line]),
       () => {
         throw new GitError(`git commit failed: fatal: pathspec '${sample.line}' did not match any files`);
       },
@@ -284,7 +294,7 @@ test("custom rules are masked in config and git errors", () => {
     assertNoSecretInOutput([err.message], CUSTOM_SECRET);
     return true;
   });
-  assert.throws(() => stagedBytes(repo, CUSTOM_SECRET), (err: unknown) => {
+  assert.throws(() => readBlobs(repo, [CUSTOM_SECRET]), (err: unknown) => {
     assert.ok(err instanceof GitError, String(err));
     assertNoSecretInOutput([err.message], CUSTOM_SECRET);
     return true;

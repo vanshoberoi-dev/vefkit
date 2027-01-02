@@ -137,12 +137,13 @@ export function isRebasing(repo: string): boolean {
   return existsSync(path.join(dir, "rebase-merge")) || existsSync(path.join(dir, "rebase-apply"));
 }
 
-/** What git is in the middle of. A commit would fail (merge, cherry-pick) or end up inside it (rebase). */
-export function operationInProgress(repo: string): "merge" | "cherry-pick" | "rebase" | null {
-  if (isRebasing(repo)) return "rebase";
+/** What git is in the middle of. A commit would fail (merge, cherry-pick), end up inside it (rebase, am) or end it (revert). */
+export function operationInProgress(repo: string): "merge" | "cherry-pick" | "revert" | "rebase" | "am" | null {
   const dir = gitDir(repo);
+  if (isRebasing(repo)) return existsSync(path.join(dir, "rebase-apply", "applying")) ? "am" : "rebase";
   if (existsSync(path.join(dir, "MERGE_HEAD"))) return "merge";
-  return existsSync(path.join(dir, "CHERRY_PICK_HEAD")) ? "cherry-pick" : null;
+  if (existsSync(path.join(dir, "CHERRY_PICK_HEAD"))) return "cherry-pick";
+  return existsSync(path.join(dir, "REVERT_HEAD")) ? "revert" : null;
 }
 
 /** Best-effort `git rebase --abort`, used to restore the repo after a failed pull. */
@@ -232,24 +233,16 @@ export function stage(repo: string, paths: readonly string[], renamed: readonly 
   return changes;
 }
 
+/** Files under `paths` that git has no copy of and would add to the next commit. */
+export function untrackedFiles(repo: string, paths: readonly string[]): string[] {
+  if (paths.length === 0) return [];
+  return git(repo, ["ls-files", "-z", "--others", "--exclude-standard", "--", ...paths]).split("\0").filter(Boolean);
+}
+
 /** Files under `paths` that git leaves out of every commit because an ignore rule matches them. */
 export function ignoredFiles(repo: string, paths: readonly string[]): string[] {
   if (paths.length === 0) return [];
   return git(repo, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...paths]).split("\0").filter(Boolean);
-}
-
-/** The bytes git would commit for a staged path (`git show :path`, from the index, not the working tree). */
-export function stagedBytes(repo: string, rel: string): Buffer {
-  try {
-    return execFileSync("git", ["-c", "core.quotepath=false", "show", `:0:${rel}`], {
-      cwd: repo,
-      stdio: ["ignore", "pipe", "pipe"],
-      maxBuffer: 64 * 1024 * 1024,
-    });
-  } catch (err) {
-    const e = err as { stderr?: Buffer | string; message: string };
-    throw new GitError(`git show failed for ${rel}: ${String(e.stderr || e.message).trim()}`);
-  }
 }
 
 /** Size in bytes of each object, or 0 for one git does not have. One process, and nothing is read into memory. */
@@ -297,6 +290,8 @@ export interface StagedFile {
   kind: "file" | "symlink" | "submodule" | "unmerged";
   /** size in bytes of the staged content; 0 unless `kind` is "file" */
   size: number;
+  /** git object id of the staged content, for `readBlobs`; "" unless `kind` is "file" */
+  id: string;
 }
 
 /** The top folder of the work tree that holds `cwd`. Throws GitError outside one. */
@@ -319,18 +314,17 @@ export function stagedFiles(cwd: string): StagedFile[] {
   const out = git(cwd, ["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "--no-relative", "--diff-filter=AMTU", "-z"]);
   const fields = out.split("\0");
   const files: StagedFile[] = [];
-  const blobs: { file: StagedFile; id: string }[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     // ":<old mode> <new mode> <old id> <new id> <status>", then the path
     const [, mode, , id, status] = fields[i]!.split(" ");
     const kind = status === "U" ? "unmerged" : mode === "120000" ? "symlink" : mode === "160000" ? "submodule" : "file";
-    const file: StagedFile = { path: fields[i + 1]!, kind, size: 0 };
+    const file: StagedFile = { path: fields[i + 1]!, kind, size: 0, id: kind === "file" ? id! : "" };
     files.push(file);
-    if (kind === "file") blobs.push({ file, id: id! });
   }
+  const blobs = files.filter((file) => file.kind === "file");
   if (blobs.length) {
-    const sizes = blobSizes(cwd, blobs.map((b) => b.id));
-    blobs.forEach(({ file }, i) => {
+    const sizes = blobSizes(cwd, blobs.map((file) => file.id));
+    blobs.forEach((file, i) => {
       file.size = sizes[i]!;
     });
   }

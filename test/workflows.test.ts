@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { commands } from "../src/commands/index.js";
 
 const DIR = ".github/workflows";
 const workflows = readdirSync(DIR)
@@ -69,21 +70,17 @@ test("the comparison page is short, sourced and linked from the README", () => {
   assert.match(readFileSync("README.md", "utf8"), /\]\(docs\/comparison\.md\)/);
 });
 
-test("every FAQ answer is short and links to a README section that exists", () => {
+test("every FAQ answer is short and links to the details", () => {
   const readme = readFileSync("README.md", "utf8");
   const faq = readme.slice(readme.indexOf("\n## FAQ\n"), readme.indexOf("\n## Roadmap\n"));
   const answers = faq.split(/\n\*\*.+\*\*\n/).slice(1);
   assert.equal(answers.length, 5);
-  const anchors = new Set(
-    [...readme.matchAll(/^#{2,3} (.+)$/gm)].map((m) => m[1]!.toLowerCase().replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-")),
-  );
   for (const answer of answers) {
     // at most three sentences before the pointer to the details
     const sentences = answer.replace(/\s+/g, " ").split(/(?<=[.:]) (?=[A-Z`"])/).filter((s) => !/^See \[|^\[/.test(s.trim()));
     assert.ok(sentences.length <= 4, answer);
-    const links = [...answer.matchAll(/\]\(#([a-z0-9-]+)\)/g)].map((m) => m[1]!);
-    assert.ok(links.length >= 1, answer);
-    for (const link of links) assert.ok(anchors.has(link), `#${link} is not a README heading`);
+    // test/docs-links.test.ts checks that the target exists
+    assert.match(answer, /\]\((?:docs\/[a-z-]+\.md)?(?:#[a-z0-9-]+)?\)/);
   }
   assert.match(faq, /"!\*\.jsonl"/);
 });
@@ -133,4 +130,30 @@ test("CI runs the test suite in the image the dev container uses", () => {
   const { image } = JSON.parse(readFileSync(".devcontainer/devcontainer.json", "utf8")) as { image: string };
   const ci = readFileSync(".github/workflows/ci.yml", "utf8");
   assert.ok(ci.includes(`    container: ${image}\n`), `ci.yml has no job in ${image}`);
+});
+
+test("the Claude Code plugin has the version of the package, and its skill names only commands and options that exist", () => {
+  const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as { version: string };
+  assert.equal(json(".claude-plugin/plugin.json").version, json("package.json").version, "raise the version in .claude-plugin/plugin.json too");
+  const known: Record<string, readonly string[]> = Object.fromEntries(
+    commands.map((command) => [command.name, Object.keys(command.options)]),
+  );
+  const skill = readFileSync("skills/vefkit-archive/SKILL.md", "utf8");
+  const used = [...skill.matchAll(/`vefkit ([a-z]+)([^`]*)`/g)];
+  assert.ok(used.length >= 4);
+  for (const [text, name, rest] of used) {
+    assert.ok(known[name!], text);
+    for (const [, option] of rest!.matchAll(/--([a-z-]+)/g)) assert.ok(known[name!]!.includes(option!), text);
+  }
+  for (const [text, option] of skill.matchAll(/`--([a-z-]+)`/g)) assert.ok(known.archive!.includes(option!), text);
+});
+
+test("every action is pinned to a commit, and no checkout leaves its token on disk for the code it runs", () => {
+  for (const { name, text } of workflows) {
+    for (const [line, ref] of text.matchAll(/uses: (?!\.\/)\S+@(\S+).*/g)) assert.match(ref!, /^[0-9a-f]{40}$/, `${name}: ${line}`);
+    for (const step of text.split(/^ {6}- /m).filter((part) => part.startsWith("uses: actions/checkout@") || part.includes("\n        uses: actions/checkout@"))) {
+      assert.match(step, /persist-credentials: false/, name);
+    }
+    assert.match(text, /^permissions:/m, name);
+  }
 });

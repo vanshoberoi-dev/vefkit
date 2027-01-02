@@ -53,6 +53,15 @@ release notes can credit its author.
   value replaced by `[REDACTED:<rule>]` instead of blocking the run. The default
   stays `"block"`, and ordinary files always block. Pages archived with a value
   earlier are masked on the next run, and the run says that Git history keeps them.
+- Claude Code pages and the index of a project show the title of the session, the one
+  you gave it or the one Claude Code made. The index listed first prompts only, which
+  look alike when sessions start from the same text.
+- Claude Code and Codex pages say `[Image]` where you attached an image. The image itself
+  stays out; until now a prompt with nothing but an image left no trace, only its reply.
+- The root `INDEX.md` lists a session page by its title or first prompt, and the index
+  of a project with the name of its folder. All of them had the same name before.
+- New guide: [get a deleted file or an older version back](docs/guides/get-a-file-back.md)
+  from the archive.
 - A run blocked by findings in session pages ends with the `archive.exclude` lines
   that leave those sessions out, ready to paste.
 - Secret scan: `grafana-token` also finds Grafana Cloud access policy tokens (`glc_`).
@@ -63,6 +72,33 @@ release notes can credit its author.
 - Secret scan: `command-password` also finds a password that is piped into a
   command: `echo '…' | sudo -S`, `echo … | docker login --password-stdin` and
   `echo … | gh auth login --with-token`.
+- Secret scan: new rule `config-secret` finds a secret without quotes in YAML, INI and
+  properties files, such as `password: …`, `client_secret = …` or the `_authToken=…`
+  of an `.npmrc`. Turn it off with `"disabledRules": ["config-secret"]`.
+- Secret scan: new rule `named-secret` finds a value that stands apart from its name:
+  `name: DB_PASSWORD` with `value: …` beside it or on the next line, as in a Kubernetes
+  manifest, `<add key="ApiKey" value="…"/>`, `<password>…</password>` and
+  `<string name="api_key">…</string>`.
+- Secret scan: new rule `connection-password` finds the password in a connection string
+  (`Server=…;User Id=sa;Password=…;`), also `Pwd=…` and the `SharedAccessKey=…` of Azure.
+- Secret scan: finds the value that code uses when a variable is not set
+  (`process.env.JWT_SECRET || "…"`, `os.getenv("JWT_SECRET", "…")`, `${JWT_SECRET:-…}`), a
+  value set by index (`config['db_password'] = '…'`) and the `Authorization` header in a
+  HAR file or a call (`setHeader("Authorization", "Bearer …")`).
+- Secret scan: a password of 12 to 15 characters is found in a config line or in quotes
+  (`password: …`, `DB_PASSWORD="…"`), no longer only in `DB_PASSWORD=…`.
+- Secret scan: a value that SOPS, hiera-eyaml, Jasypt, Spring Cloud Config, dotenvx or
+  Sealed Secrets encrypted to be committed is no longer a finding.
+- Secret scan: fewer false alarms in NixOS, Grafana, Jenkins and OAuth settings
+  (`$__file{…}`, `#jwtsecret#`, `passwordVariable: '…'`, `client_secret_basic`), for
+  the `publicKeyToken` of a .NET assembly and for the key of a stored setting.
+- Secret scan: a private key block in documentation that is closed and has no key in it
+  (`...` between the two markers) is no longer a finding, nor is the ARN of a secret in
+  AWS Secrets Manager. A block without its end is still one.
+- Secret scan: `env-secret` also reads `setenv X …`, `set -gx X …` and `ENV X …`,
+  `command-password` reads `gh secret set X --body …`, `machine … login … password …` and
+  `CREATE USER … WITH PASSWORD '…'` or `IDENTIFIED BY '…'` in SQL,
+  and `url-query-secret` the address of a JDBC database.
 - Secret scan: new rule `env-secret` finds a secret without quotes, such as
   `DB_PASSWORD=…` or `export API_KEY=…` in a note, a session or a `.env` file
   (closes #9). It follows the idea of #67 by @mydd7.
@@ -122,6 +158,11 @@ release notes can credit its author.
 - Secret scan: new rule `tailscale-key` detects Tailscale `api`, `auth`,
   `client`, `scim`, and `webhook` keys (`tskey-<type>-<id>-<secret>`)
   (closes #294). By @rajatkolhapure in #308.
+- Secret scan: new rule `notion-token` detects Notion tokens (`ntn_` followed
+  by 11 digits and 35 alphanumeric characters) (closes #309). By @vanshoberoi-dev in #313.
+- Secret scan: new rule `linear-key` detects Linear personal API keys
+  (`lin_api_` followed by 40 alphanumeric characters) (closes #310).
+  By @vanshoberoi-dev in #314.
 - Secret scan: new rule `databricks-token` detects Databricks personal access
   tokens (`dapi` followed by 32 lowercase hex characters and an optional `-<digit>`)
   (closes #311). By @vanshoberoi-dev in #315.
@@ -130,15 +171,43 @@ release notes can credit its author.
 
 - A run that the secret scan blocks prints the files the way `archive.exclude` and
   `archive.allowSecrets` want them, ready to copy.
-- The secret scan is about a quarter faster on session transcripts: four rules now
-  look for a cheap part of what they match before the whole pattern runs. The
-  findings are the same.
+- `vefkit archive` makes the page of a session again only when the session, the
+  settings or the page changed. With 680 sessions (14.5 GB) a run after one more
+  session takes 1.2 s instead of 9.2 s.
+- `vefkit archive` needs about half the memory when few sessions changed: 330 MB instead
+  of 600 MB for 680 sessions. `--index` no longer keeps the text of every file either.
+- `vefkit archive` needs less time for many files that cannot be checked as text: a
+  first run over 50,000 files, half of them images, went from 62 to 38 seconds.
+- The secret scan is about a quarter faster on session transcripts: the
+  slowest rules look for a cheap part of what they match before the whole pattern
+  runs, and a long name is no longer decoded as base64 to the end.
 - `vefkit archive` says next to each file why it could not be fully checked for
   secrets, instead of one list of all possible reasons.
+- The README is shorter. The full reference is in pages under `docs/`, beginning with
+  [how the secret scan works](docs/secret-scan.md).
+- The Claude Code skill says what to do when vefkit is not installed or there is no
+  config yet, and offers `archive.exclude` for a file that need not be archived.
+- SARIF output: every rule has the help text GitHub code scanning asks for, with the page
+  where you rotate the key, and secret rules are shown there with a severity and a
+  precision. Files that could not be checked are listed as warnings of the run. Before,
+  such a document looked the same as a clean one.
+- `vefkit lint`: `skill/name-mismatch` reports a name such as `team:review` in
+  the folder `review` once, with the name to write, instead of as two errors.
+- A mistyped command prints the likely name and a pointer to `--help` instead of the
+  whole help, and `--json` or `--sarif` prints `Did you mean "--format json"?`.
+- `vefkit doctor --sessions` lists the sessions it found before the tools it did not find.
+- Run in a subfolder of the archive, `vefkit archive` says where the config file is.
+- `vefkit --help` ends with the first commands to run and a link to the docs.
+- `vefkit init` says what to do next in order, and how to let it fill in your folder.
+  An error about an empty `sources` shows an example, and an unknown rule id no longer
+  prints the names of all rules.
 - A mistyped option prints the message, the usage line and a pointer to `--help`.
   The whole help used to follow and push the message off the screen.
 - `vefkit archive` reads sessions on up to four threads when there are 8 MB or more.
   A run over 670 Claude Code sessions (14 GB) without changes went from 29 s to 8.5 s.
+- The secret scan looks for the tokens of 30 services with one search instead of one
+  each: session transcripts take 40% less time, source code a quarter less. The
+  findings are the same.
 - The secret scan is faster. Lines that match no rule cost less, and
   `vefkit scan` checks the files on up to four threads when there are 8 MB or
   more of them: 250 MB in 50 files went from 33 to 3.3 seconds on an Apple M4
@@ -150,6 +219,76 @@ release notes can credit its author.
 
 ### Fixed
 
+- `generic-secret` also reads `token := "…"` (Go), `'password' => '…'` (PHP, Ruby),
+  `token: String = "…"` (a declared type) and `define('DB_PASSWORD', '…')`. There the
+  value needs two digits, because code gives many constants a name in that way.
+- Claude Code pages no longer show colour codes (`[31m`) in tool results, or the
+  `<artifact-view-context>` block the app puts in front of a prompt typed on an artifact.
+- `vefkit archive` on macOS: with `"mirror": true`, a file in the archive folder that was
+  never committed is kept for one run also when its name is stored in decomposed form
+  (`ö` as `o` and a mark, as in files from older disks). It was deleted for good.
+- `vefkit archive` goes on when a file, a folder or a session is deleted while it runs,
+  such as the temporary file of an editor. One such file ended the run with an error.
+- `vefkit archive` stopped with "Maximum call stack size exceeded" when one source had
+  more than about 120,000 new or changed files.
+- `vefkit archive` no longer deletes a file for good. With `"mirror": true` a file in an
+  archive folder that the source does not have was deleted even when it was never
+  committed, such as your own file in a folder you chose as `"to"`, or one you had just
+  brought back from an old commit. It is now committed first, the run names it, and the
+  next run deletes it. In JSON output `keptUncommitted` counts these files.
+- `vefkit init --preset claude-code` writes `"mirror": false`. With `true`, the archive
+  deleted a page as soon as Claude Code had deleted the transcript, after 30 days by
+  default. In a config that has `true`, the run now says how many session pages it
+  deletes for that reason and how to keep them.
+- The links of the [threat model](docs/threat-model.md) go to the file that holds the
+  function or test. They went to line numbers that had moved.
+- `vefkit archive` also stops while a `git revert` or `git am` is in progress. Its commit
+  ended the revert and left the conflict behind. A dry run now says that the real run
+  would stop.
+- Claude Code pages were missing what you typed while Claude was still working: Claude
+  Code saves such a message in another kind of record. It now stands in its place in
+  the conversation. So do messages from other sessions, in the form newer versions
+  write, and messages from subagents that run in the background, shortened like a tool
+  result. A page that only gains messages is not reported as changed.
+- The secret scan finds a password under a name that ends in `_pass` (`ansible_ssh_pass`,
+  `SMTP_PASS`, `$dbpass`), one that PHP sets (`$password = '…'`, `$config['db_password'] = '…'`),
+  `**Password:** …` and `API key: …` in Markdown, and keys in quotes under names such as
+  `primary_access_key`, `encryption_key` and `signingKey`. The rules for a form field in Laravel
+  (`'token' => 'required|string|max:255'`) and the name under which an app keeps a token
+  (`TOKEN_KEY = "pref_access_token_v2"`) are no findings.
+- The secret scan reads more kinds of projects. New rule `code-secret`: the database password
+  and the eight cookie keys of WordPress, the password in `new PDO(…)` and `mysqli_connect(…)`,
+  the app key in a Laravel config, and `buildConfigField`, `resValue` and `storePassword` in
+  Gradle. Also found now: a key in a property list of an Apple app (`<key>ApiKey</key>` with its
+  `<string>`), a token in a Postman collection, `%env API_TOKEN …` in a notebook, and the
+  `client_secret` in the form of an OAuth request.
+- The secret scan finds a key that any tool takes as a flag (`deploy --token …`,
+  `--api-key …`, `--client-secret …`), and one that a call sets (`client.setApiKey("…")`,
+  `request.addHeader("X-Api-Key", "…")`, `localStorage.setItem("token", "…")`).
+- `env-secret` finds a value in a line that a diff removes (`-DB_PASSWORD=…`).
+- Fewer false alarms of the secret scan in Helm charts (`existingSecret: "db-root-password"`),
+  Terraform (`password_policy = "mysql-update-policy"`), Android (the test tags and actions
+  of a password field, Firebase download links), Go and .NET constants
+  (`FieldAWSSecretAccessKey = "aws_secret_access_key"`), GitHub workflows that list the
+  names of secrets, Azure VM extensions, translations, `$(<file)`, and tokens of documentation that spell
+  the alphabet. A key under such a name is still found.
+- Fewer false alarms of `generic-secret` on values that say they are made up
+  (`SECRET_KEY="login-session-test-key-32-bytes"`, `"fake-access-token-001"`), on
+  `env(OPENAI_API_KEY)` in a Supabase config, and on names of a kind, a source or a prefix
+  (`"secretType": "azure_qna_maker_v2_key"`). Made-up values are no finding of `bearer-token`,
+  `url-credentials` and `url-query-secret` either. A passphrase made of words is still found, and
+  so is a password with the word "test" in it.
+- The key of the Cosmos DB emulator, which Microsoft publishes and which is the same on
+  every computer, is no finding, like the key of the storage emulator.
+- `vefkit scan` and `vefkit archive` no longer slow down on files with many long lines
+  of base64 or hex: 12 MB of them took almost 4 seconds, now a fifth of one.
+- A file with more than about 5 MB of zeros in a row, such as a disk image, or a tar
+  archive with such a gap, no longer ends `vefkit scan` and `vefkit archive` with
+  "Maximum call stack size exceeded". One such file stopped the check of all others.
+- The secret scan finds a value right after an escape: at the start of a line inside a
+  JSON string (`"…\nghp_…"`), after `%0A`, after `=3D` in an e-mail and in colored
+  terminal output. The last letter of the escape stood right before the value and hid
+  it from most rules. In JSON this happened on a line without an escaped quote.
 - A section of the config with a typo (`"secret"` for `"secrets"`) or an option outside
   its section (`"mirror": false` next to `"archive"`) is an error that names the right
   place. Both did nothing before, without a message.
@@ -183,6 +322,24 @@ release notes can credit its author.
   in the editor; vefkit always accepted it.
 - Secret scan: a shell variable in the password of a URL
   (`postgresql://$DB_USER:$DB_PASSWORD@host`) is no longer reported.
+- `vefkit scan --staged` starts git a few times instead of once per file. The first commit
+  of a folder with 3000 files took 34 seconds in a hook, now less than one.
+- `vefkit doctor`: the last line counts every note on screen. With a session
+  folder open to others and a repo without a remote it said `1 note to look at`
+  under two lines marked `!`.
+- The hook for the pre-commit framework takes options: `args: [--baseline=ci.json, --]`.
+  They were read as file names before, and every commit failed.
+- The GitHub Action lists every finding with its file and line in the log and on the
+  summary page of the run, with what to do next. The log showed no file names, and GitHub
+  keeps only the first 10 annotations of a step, so the rest could not be seen. A run
+  that skipped every file now gives a warning, and a run that stops says why in its
+  annotation.
+- A [baseline](docs/secret-scan.md#adopt-it-in-a-repo-that-already-has-findings) keeps working
+  while the repo changes. A finding stays suppressed when its file is renamed, or when
+  an update of vefkit reports it under a more exact rule; both came back as new before.
+  From a subfolder, `--baseline ../.vefkit-baseline.json` matched nothing and called
+  entries of other files resolved. `--write-baseline` now names every finding it accepts
+  for the first time, and the hint to rewrite a baseline names the file in use.
 - Claude Code sessions: the prompt of a scheduled task and a message from another
   session are shown under their own headings, `!command` under `## Command`, and
   editor notes, side-session events and "Request interrupted" are left out. They

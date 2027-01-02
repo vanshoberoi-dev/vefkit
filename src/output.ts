@@ -6,7 +6,7 @@ import { portable } from "./printable.js";
 /**
  * Machine-readable output. With `--format json` a command prints exactly one
  * JSON document on stdout and nothing else; errors stay text on stderr and the
- * exit codes do not change. The shapes are documented in the README and pinned
+ * exit codes do not change. The shapes are documented in docs/output-formats.md and pinned
  * by tests: changing one is a visible decision, not a side effect.
  */
 
@@ -60,6 +60,7 @@ export function archiveReport(result: ArchiveResult, disabledRules: readonly str
       removed: plan.remove.length,
       unchanged: plan.unchanged,
       ...(plan.keptForEmptySource && { keptForEmptySource: plan.keptForEmptySource }),
+      ...(plan.keptUncommitted && { keptUncommitted: plan.keptUncommitted.length }),
       excluded: plan.skipped.length - (plan.coverage?.skipped ?? 0),
       // Report counts only, including when a file name blocked the scan.
       ...(plan.coverage && { coverage: { ...plan.coverage, rewritten: plan.coverage.rewritten.length } }),

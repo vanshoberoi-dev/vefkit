@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { readBlobs, stagedFiles } from "../src/archive/git.js";
 import { runArchive } from "../src/archive/run.js";
 import { parseArchiveConfig } from "../src/config.js";
 
@@ -43,10 +44,13 @@ function setup(t: TestContext) {
   return { repo, git, archive };
 }
 
-for (const operation of ["merge", "cherry-pick", "rebase"]) {
+for (const operation of ["merge", "cherry-pick", "rebase", "revert", "am"]) {
   test(`archive stops before it copies while a ${operation} is in progress`, (t) => {
     const { repo, git, archive } = setup(t);
-    assert.notEqual(spawnSync("git", [operation, "other"], { cwd: repo }).status, 0);
+    // the commit before the last one on this branch cannot be taken back without a conflict
+    const input = operation === "am" ? git("format-patch", "-1", "--stdout", "other") + "\n" : undefined;
+    const args = { revert: ["--no-edit", "HEAD~1"], am: [] as string[] }[operation] ?? ["other"];
+    assert.notEqual(spawnSync("git", [operation, ...args], { cwd: repo, input }).status, 0);
     const before = git("status", "--porcelain");
     for (const options of [{}, { pull: true }]) {
       assert.throws(() => archive(options), new RegExp(`a git ${operation} is in progress in .*nothing was copied[^]*git ${operation} --abort`));
@@ -54,7 +58,9 @@ for (const operation of ["merge", "cherry-pick", "rebase"]) {
     // still there, for the user to finish
     assert.equal(git("status", "--porcelain"), before);
     assert.ok(!existsSync(path.join(repo, "notes")));
-    assert.equal(archive({ dryRun: true }).status, "dry-run");
+    const dry = archive({ dryRun: true });
+    assert.equal(dry.status, "dry-run");
+    assert.match(dry.lines.join("\n"), new RegExp(`^! A git ${operation} is in progress .*stops until you finish it`, "m"));
     git(operation, "--abort");
     assert.equal(archive().status, "committed");
   });
@@ -114,4 +120,17 @@ test("a push that another machine came before says to pull", (t) => {
   // and that is what works, with the commit that stayed here
   assert.match(b.archive({ pull: true, push: true }), /✓ pulled[^]*No changes to commit[^]*✓ pushed/);
   assert.deepEqual(b.subjects(), ["b: sync 1 file (+1 ~0 -0)", "a: sync 1 file (+1 ~0 -0)"]);
+});
+
+test("a staged file comes with the id its content is read by", (t) => {
+  const repo = mkdtempSync(path.join(tmpdir(), "vefkit-staged-id-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  writeFileSync(path.join(repo, "a.md"), "staged");
+  execFileSync("git", ["add", "a.md"], { cwd: repo });
+  execFileSync("git", ["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},module`], { cwd: repo });
+  writeFileSync(path.join(repo, "a.md"), "changed later");
+  const [file, module] = stagedFiles(repo);
+  assert.equal(readBlobs(repo, [file!.id]).get(file!.id)?.toString(), "staged");
+  assert.deepEqual([module!.kind, module!.id], ["submodule", ""]);
 });

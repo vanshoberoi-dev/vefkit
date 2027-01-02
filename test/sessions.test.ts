@@ -7,7 +7,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { renderIndex, renderSession, sessionEntry, sessionLines } from "../src/archive/claude.js";
+import { renderIndex, renderSession, sessionEntry, sessionLines, typedInClaude } from "../src/archive/claude.js";
 import { SessionSkip } from "../src/archive/session-page.js";
 import { runArchive } from "../src/archive/run.js";
 import { newDecodeBudget } from "../src/archive/base64.js";
@@ -54,6 +54,24 @@ test("injected system reminders are left out and do not become the index title",
   assert.ok(Date.now() - started < 2000);
   // a record that holds nothing else adds no empty section
   assert.throws(() => renderSession([user(reminder)], 4096), /no supported/);
+});
+
+test("terminal codes and the view context of an artifact stay out of a page", () => {
+  const result = (content: string) => JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content }] } });
+  const view = '<artifact-view-context artifact="a-1">\n{"tab":"2"}\n(not typed by the user)\n</artifact-view-context>\n';
+  const page = renderSession([user(view + "Make it green"), result("\x1b[1;31mred\x1b[0m \x1b]8;;https://x.invalid\x07link\x1b]8;;\x07 \x1b[2Karr[0]")], 4096).toString();
+  assert.match(page, /## User\n\n    Make it green\n/);
+  assert.match(page, /## Tool result\n\n    red link arr\[0\]\n/);
+  assert.doesNotMatch(page, /view-context|not typed/);
+  // a page from before is no page that lost a message
+  assert.equal(typedInClaude(view + "Make it green"), "Make it green");
+  // typed text that mentions the tag, and an unclosed one, are kept
+  for (const text of ["Why <artifact-view-context>x</artifact-view-context>?", '<artifact-view-context artifact="a"> what is this']) {
+    assert.ok(renderSession([user(text)], 4096).toString().includes(text));
+  }
+  const started = Date.now();
+  renderSession([result("\x1b[".repeat(400_000) + "\x1b]".repeat(400_000))], 8 * 1024 * 1024);
+  assert.ok(Date.now() - started < 2000);
 });
 
 test("slash commands become one line, command output and task notices are left out", () => {
@@ -117,7 +135,7 @@ test("what Claude Code or another session wrote is not shown as typed by the use
 
   // typed by a person: text after the block, a mention, an unclosed tag, the same words from the model
   for (const typed of [task + " and then my question", "[Request interrupted by user] what does this mean?",
-    "<scheduled-task name=\"a\"> is the tag", "<bash-input>git status", "<bash-stdout>x</bash-stdout> why?"]) {
+    "<scheduled-task name=\"a\"> is the tag", "<scheduled-task>", "<bash-input>git status", "<bash-stdout>x</bash-stdout> why?"]) {
     assert.match(renderSession([user(typed)], 4096).toString(), /^## User$/m, typed);
   }
   const reply = JSON.stringify({ type: "assistant", message: { model: "m", content: [{ type: "text", text: "No response requested." }] } });
@@ -125,6 +143,89 @@ test("what Claude Code or another session wrote is not shown as typed by the use
   const started = Date.now();
   renderSession([user('<scheduled-task name="a">' + "</scheduled-task>".repeat(200_000) + "x")], 8 * 1024 * 1024);
   renderSession([user("<scheduled-task" + ' a="b"'.repeat(200_000))], 8 * 1024 * 1024);
+  assert.ok(Date.now() - started < 2000);
+});
+
+const queued = (prompt: unknown, more: object = {}) =>
+  JSON.stringify({ type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", prompt, ...more } });
+
+test("what is typed while Claude is working is on the page, in its place", () => {
+  const reply = (text: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  const page = renderSession([
+    user("Paint the fence"),
+    reply("Starting."),
+    queued("Use green paint"),
+    queued([{ type: "image", source: { data: "pixels" } }, { type: "text", text: "<system-reminder>hidden</system-reminder>\nLike this" }]),
+    queued("<task-notification>hidden</task-notification>", { commandMode: "task-notification" }),
+    queued("<task-notification>hidden</task-notification>"),
+    queued("hidden setup text", { isMeta: true }),
+    JSON.stringify({ type: "attachment", isSidechain: true, attachment: { type: "queued_command", commandMode: "prompt", prompt: "hidden" } }),
+    JSON.stringify({ type: "attachment", attachment: { type: "date", prompt: "hidden" } }),
+    queued(undefined),
+    reply("Green it is."),
+  ], 4096).toString();
+  assert.match(page, /Starting\.\n\n## User\n\n    Use green paint\n\n## User\n\n    Like this\n\n## User\n\n    \[Image\]\n/);
+  assert.match(page, /## Assistant\n\n    Green it is\.\n$/);
+  assert.doesNotMatch(page, /hidden|pixels/);
+});
+
+test("an image the person attached is named on the page, one from a tool is not", () => {
+  const image = { type: "image", source: { data: "pixels" } };
+  const page = renderSession([
+    JSON.stringify({ type: "user", message: { content: [image, image] } }),
+    JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Two cats." }] } }),
+    JSON.stringify({ type: "user", isMeta: true, message: { content: [image] } }),
+    JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content: [image] }] } }),
+  ], 4096).toString();
+  assert.equal(page.split("\n").slice(5).join("\n"), "## User\n\n    [2 images]\n\n## Assistant\n\n    Two cats.\n");
+});
+
+test("a page and its index entry carry the title of the session", () => {
+  const custom = (customTitle: string) => JSON.stringify({ type: "custom-title", customTitle });
+  const ai = (aiTitle: string) => JSON.stringify({ type: "ai-title", aiTitle });
+  const title = (...rows: string[]) => sessionEntry("a.md", renderSession([user("Background, a long one"), ...rows], 4096)).title;
+  assert.equal(title(), "Background, a long one");
+  assert.equal(title(ai("Paint a fence"), ai("Paint the\n## User")), "Paint the ## User");
+  assert.equal(title(ai("Paint a fence"), custom("Fence"), ai("Paint the fence"), custom("Green fence")), "Green fence");
+  assert.equal(title(ai("Paint a fence"), custom(" "), ai("Paint the fence")), "Paint the fence");
+  const page = renderSession([user("Hello"), custom("Green fence")], 4096).toString();
+  assert.match(page, /\n\nUndated\n\n## Title\n\n    Green fence\n\n## User\n\n    Hello\n$/);
+  assert.match(renderIndex([sessionEntry("a.md", Buffer.from(page))]).toString(), /\[Green fence\]/);
+  // a cut does not split a character
+  assert.doesNotMatch(renderSession([user("x"), custom("a" + "👩🏽‍💻".repeat(500))], 9000).toString(), /\ufffd/);
+  // a title alone is no conversation
+  assert.throws(() => renderSession([custom("Empty")], 4096), SessionSkip);
+});
+
+test("messages from other sessions and subagents are kept, without the text around them", () => {
+  const meta = (content: string) => JSON.stringify({ type: "user", isMeta: true, timestamp: "2026-01-02T00:00:00Z", message: { content } });
+  const relayed = (...blocks: string[]) => `Another Claude session sent a message:\n${blocks.join("\n")}\n\nThis came from another Claude session, hidden.`;
+  const other = (name: string, text: string) => `<cross-session-message from="hidden-id" from-name="${name}">\n${text}\n</cross-session-message>`;
+  const agent = (text: string) => `<agent-message from="hidden-id">\n${text}\n</agent-message>`;
+  const report = "[Subagent hand-back] hidden note for the model:\n  # Report\n  \n    indented\n  three\n  four";
+  const lines = (...rows: string[]) => renderSession(rows, 4096, 3).toString().split("\n").slice(3).filter(Boolean);
+  assert.deepEqual(lines(
+    meta("hidden setup text"),
+    meta("<local-command-stdout>hidden</local-command-stdout>"),
+    meta(relayed(other("Docs", "The page is ready."))),
+    meta(relayed(other("A", "one </cross-session-message> two"), other("B", "three"))),
+    meta(relayed(agent(report))),
+    queued(other("Docs", "Another one."), { isMeta: true }),
+    queued(agent("Still working."), { isMeta: true }),
+  ), [
+    "2026-01-02T00:00:00.000Z",
+    "## Message from another session", "    Docs", "    ", "    The page is ready.",
+    "## Message from another session", "    A", "    ", "    one  two",
+    "## Message from another session", "    B", "    ", "    three",
+    "## Message from a subagent", "    # Report", "    ", "      indented", "*Omitted 2 lines.*",
+    "## Message from another session", "    Docs", "    ", "    Another one.",
+    "## Message from a subagent", "    Still working.",
+  ]);
+  // setup text that only starts like a message stays out, and the same words typed by a person stay in
+  assert.throws(() => renderSession([meta("Another Claude session sent a message:\nhidden")], 4096), SessionSkip);
+  assert.match(renderSession([user("Another Claude session sent a message:\nwhat is this?")], 4096).toString(), /^## User$/m);
+  const started = Date.now();
+  renderSession([meta(relayed(agent("x </agent-message>".repeat(200_000))))], 8 * 1024 * 1024);
   assert.ok(Date.now() - started < 2000);
 });
 

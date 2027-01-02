@@ -18,7 +18,8 @@ import { createExcludeMatcher, formatSize, isProtectedPath, type ExcludeMatcher 
 import type { PageJob, ScanJob } from "../scan-pool.js";
 import { scanFile, scanText, SECRET_RULES, type FileScan, type SecretFinding, type SecretRule } from "./secrets.js";
 import type { SessionCoverage } from "./session-coverage.js";
-import { pageJobs, planSessions, type SessionInput } from "./session-plan.js";
+import type { SessionCache } from "./session-cache.js";
+import { pageJobs, pagePath, planSessions, type SessionInput } from "./session-plan.js";
 import type { PageResult } from "./session-render.js";
 
 /** An archive destination passes through a symlink. Not a ConfigError: the CLI maps it to exit code 3. */
@@ -54,6 +55,8 @@ export interface SourcePlan {
   renamed?: string[];
   /** files mirror mode left alone because the source has no file at all */
   keptForEmptySource?: number;
+  /** files mirror mode left for one more run because git has no copy of them, relative to the repo */
+  keptUncommitted?: string[];
   unchanged: number;
   skipped: SkippedEntry[];
   /** new and changed session pages with masked values (`onSecret: "redact"`), and how many each rule found */
@@ -94,6 +97,9 @@ const foldName = (rel: string) => rel.normalize("NFC").toLowerCase();
 function sameContent(a: string, b: string): boolean {
   return readFileSync(a).equals(readFileSync(b));
 }
+
+/** True when reading `file` failed because it was deleted since it was listed. A folder in use has such files all the time. */
+export const wasDeleted = (err: unknown, file: string) => (err as NodeJS.ErrnoException).code === "ENOENT" && !lstatIfAny(file);
 
 /** The error for a path the walk cannot get at, with the system's code kept for callers that look at it. */
 function unreadable(abs: string, err: NodeJS.ErrnoException): NodeJS.ErrnoException {
@@ -146,6 +152,8 @@ export function walkSource(
     try {
       entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     } catch (err) {
+      // the source folder itself has to be there: without it every file would count as deleted
+      if (!onUnreadableDir && relDir && wasDeleted(err, dir)) return;
       if (!onUnreadableDir) throw unreadable(dir, err as NodeJS.ErrnoException);
       onUnreadableDir(relDir, err as NodeJS.ErrnoException, "dir");
       return;
@@ -184,6 +192,7 @@ export function walkSource(
       try {
         stat = lstatSync(abs);
       } catch (err) {
+        if (!onUnreadableDir && wasDeleted(err, abs)) continue;
         // the folder lists its names but does not let this user in (mode 644, say)
         if (!onUnreadableDir) throw unreadable(abs, err as NodeJS.ErrnoException);
         onUnreadableDir(rel, err as NodeJS.ErrnoException, "file");
@@ -225,10 +234,11 @@ export function planArchive(config: ArchiveConfig, secretRules?: readonly Secret
 export function* planSteps(
   config: ArchiveConfig,
   secretRules?: readonly SecretRule[],
+  cache?: SessionCache,
 ): Generator<{ pages: PageJob<SessionInput>[] }, SourcePlan[], { pages?: Map<SessionInput, PageResult> } | undefined> {
   const plans: SourcePlan[] = [];
   for (const source of config.sources) {
-    const plan = yield* planSource(config, source, secretRules);
+    const plan = yield* planSource(config, source, secretRules, cache);
     if (plan.remove.length && isEmptySource(source.from)) {
       plan.keptForEmptySource = plan.remove.length;
       plan.remove = [];
@@ -255,6 +265,7 @@ function* planSource(
   config: ArchiveConfig,
   source: ArchiveSource,
   secretRules?: readonly SecretRule[],
+  cache?: SessionCache,
 ): Generator<{ pages: PageJob<SessionInput>[] }, SourcePlan, { pages?: Map<SessionInput, PageResult> } | undefined> {
   const matcher = createExcludeMatcher(config.exclude);
   const plan: SourcePlan = {
@@ -351,8 +362,11 @@ function* planSource(
         return !migrated;
       });
     }
-    const done = yield { pages: pageJobs(config, source, inputs) };
-    planSessions(config, plan, destRoot, inputs, listFiles(destRoot), secretRules, done?.pages);
+    // A page that stays is read again when its turn comes: all of them at once can be hundreds of megabytes.
+    const jobs = pageJobs(config, source, inputs).filter(({ key, task }) =>
+      !cache?.find(source.to, task, path.join(destRoot, pagePath(source.sessionFormat, key.rel))));
+    const done = yield { pages: jobs };
+    planSessions(config, plan, destRoot, inputs, listFiles(destRoot), secretRules, done?.pages, cache);
     return plan;
   }
 
@@ -457,12 +471,20 @@ export function scanPlan(
 ): ScanResult {
   const result: ScanResult = { secrets: [], allowed: [], unscanned: [] };
   for (const plan of plans) {
+    const deleted = new Set<PlannedFile>();
     for (const file of [...plan.add, ...plan.modify]) {
       const allowed = isAllowed(file.rel);
       if (allowed) result.allowed.push(file.rel);
       if (allowed && !onFile) continue;
       const ready = done?.get(file);
-      const content = ready && !onFile ? undefined : (file.content ?? readFileSync(file.src));
+      let content: Buffer | undefined;
+      try {
+        if (!ready || onFile) content = file.content ?? readFileSync(file.src);
+      } catch (err) {
+        if (!wasDeleted(err, file.src!)) throw err;
+        deleted.add(file);
+        continue;
+      }
       if (content) onFile?.(file.rel, content);
       if (allowed) continue;
       // A session page is transcript text: a marker in it was not put there by
@@ -471,6 +493,9 @@ export function scanPlan(
       if (scan.unscanned) result.unscanned.push({ rel: file.rel, reason: scan.unscanned });
       if (scan.findings.length) result.secrets.push({ rel: file.rel, file: file.src ?? file.rel, findings: scan.findings });
     }
+    if (!deleted.size) continue;
+    plan.add = plan.add.filter((file) => !deleted.has(file));
+    plan.modify = plan.modify.filter((file) => !deleted.has(file));
   }
   return result;
 }
@@ -514,8 +539,7 @@ export function assertNoDestSymlinks(config: ArchiveConfig, plans: readonly Sour
   for (const plan of plans) {
     if (plan.missing) continue;
     const destRoot = path.join(config.repo, plan.source.to);
-    const targets = [destRoot, ...plan.remove.map((rel) => path.join(config.repo, rel))];
-    targets.push(...[...plan.add, ...plan.modify].map((file) => file.dest));
+    const targets = [destRoot, ...plan.remove.map((rel) => path.join(config.repo, rel)), ...[...plan.add, ...plan.modify].map((file) => file.dest)];
     for (const target of targets) {
       const symlink = firstSymlinkBelow(config.repo, target);
       if (symlink) {
@@ -556,8 +580,14 @@ export function applyPlan(config: ArchiveConfig, plans: readonly SourcePlan[]): 
         writeFileSync(file.dest, file.content, { mode: 0o600 });
         continue;
       }
-      copyFileSync(file.src, file.dest);
-      const srcStat = lstatSync(file.src);
+      let srcStat;
+      try {
+        copyFileSync(file.src, file.dest);
+        srcStat = lstatSync(file.src);
+      } catch (err) {
+        if (!wasDeleted(err, file.src)) throw err;
+        continue; // the next run sees it as deleted
+      }
       if (process.platform !== "win32") {
         // The archive stores notes and logs, not programs: never carry over
         // executable bits. Private sources (no read bit for group or others)
