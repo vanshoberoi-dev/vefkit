@@ -47,7 +47,9 @@ aws_secret_access_key`. It also finds one that is piped in:
 `echo '…' | sudo -S`, or into a command with `--password-stdin` or
 `--with-token`. `gh secret set NAME --body …` and a `.netrc` line in a script
 (`machine … login … password …`) count as well, and so do `WITH PASSWORD '…'` and
-`IDENTIFIED BY '…'` in SQL. `api-key-header`
+`IDENTIFIED BY '…'` in SQL. For any other tool it reads the value of `--token`,
+`--api-key`, `--secret`, `--secret-key` and `--access-key`, 16 characters or more
+with a letter and a digit. `api-key-header`
 finds the value of an `X-API-Key` header. A shell variable (`-p "$PASSWORD"`)
 and `--password-stdin` by itself are not findings. For the short flags (`-p` of the MySQL
 clients, `-a` of `redis-cli`) the name has to be the command itself: at the
@@ -69,6 +71,14 @@ a sentence in a script written without spaces (a Japanese or Thai translation of
 `op://…`, `sha256:…`, `example.com/rac/ssh-token`), a template with named
 fields (`session:{user_id}:token`), a list of names in capitals
 (`DB_PASSWORD,API_TOKEN`) and what a command prints (`$(</run/secrets/db)`).
+So are `env(NAME)`, the rules of a Laravel form (`required|string|max:255`) and a
+value of words under a name that ends in `source`, `template` or `filename`.
+
+Readable words that say a test made the value up, and name what it stands for, are no
+finding either (`fake-access-token-001`, `login-session-test-key-32-bytes`). This holds
+for `generic-secret`, `bearer-token`, `url-credentials` and `url-query-secret`. Under a
+password name the word `test` alone is not enough.
+
 A value that a tool encrypted so that it can be committed is not a finding for these
 rules either: SOPS and hiera-eyaml (`ENC[…]`), Jasypt (`ENC(…)`), Spring Cloud Config
 (`{cipher}…`), dotenvx (`encrypted:…`) and Sealed Secrets.
@@ -82,12 +92,24 @@ is its own password on this computer (`postgres:postgres@localhost`).
 `config-secret` finds a value without quotes in YAML, INI or a properties file
 (`password: …`, `client_secret = …`). The value needs 16 characters, a letter and a
 digit, and words with a number are not one. Under a name that ends in `password`,
-`passwd` or `passphrase` 12 characters are enough, with quotes or without.
+`passwd`, `passphrase`, `_pass` or `dbpass` 12 characters are enough, with quotes or
+without. It also reads `$password = '…'` and `$config['db_password'] = '…'` in PHP,
+`**Password:** …` and `API key: …` in Markdown, and, in quotes, `access_key`,
+`encryption_key`, `signing_key`, `master_key`, `auth_key` and `account_key`.
+
+`code-secret` finds a secret that code passes on without a telling name next to it: the
+database password and the cookie keys of WordPress (`define('DB_PASSWORD', …)`), the
+password in `new PDO(…)` and `mysqli_connect(…)`, the app key in a Laravel config,
+`buildConfigField`, `resValue`, `storePassword` and `keyPassword` in Gradle, and a call
+that sets a key (`setApiKey("…")`, `addHeader("X-Api-Key", "…")`). The value needs 8
+characters, 16 in such a call, with a letter and a digit.
 
 `named-secret` finds a value that stands apart from its name: `name: DB_PASSWORD`
 with `value: …` next to it or on the line below (a Kubernetes manifest, the
 environment of a container), `<add key="ApiKey" value="…"/>`, `<password>…</password>`,
-`<string name="api_key">…</string>` and the default in `${DB_PASSWORD:-…}`. The value
+`<string name="api_key">…</string>`, `<key>ApiKey</key><string>…</string>` in a property
+list, `"key": "token", "value": "…"` in a Postman collection and the default in
+`${DB_PASSWORD:-…}`. The value
 needs 12 characters, with a letter and a digit. The hidden fields of a web form (`authenticity_token`) are not findings.
 
 `connection-password` finds `Password=…`, `Pwd=…` and `SharedAccessKey=…` in a
@@ -96,8 +118,8 @@ letter and a digit.
 
 `env-secret` finds a value without quotes, as in a `.env` file, an `export`,
 `setenv DB_PASSWORD …`, `set -gx DB_PASSWORD …`, `ENV DB_PASSWORD …` or
-`docker run -e DB_PASSWORD=…`. The name is in capitals and ends in `_KEY`,
-`APIKEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`, `PASSPHRASE` or `_PWD`, where
+`docker run -e DB_PASSWORD=…`, or `%env DB_PASSWORD …` in a notebook. The name is in capitals and ends in `_KEY`,
+`APIKEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `_PASS` or `_PWD`, where
 an ending such as `_PROD`, `_OLD`, `_BASE` or `_2` may follow. The value has 12
 characters or more, with a letter and a digit. Not findings: `$OTHER_VAR`, a
 path, a URL, a function call, an example (`abc123…`, `whsec_…` cut short with
@@ -109,7 +131,8 @@ password made only of letters, or of words and a number, is therefore missed.
 (`?api_key=…`, `access_token`, `auth_token`, `client_secret`, `token`,
 `secret`, `password`), 16 characters or more. The download link that Firebase makes
 for a file (`?alt=media&token=…`) is not one. Other parameter names
-(`page_token`, `code_challenge`, `state`) are not read. `bearer-token` also
+(`page_token`, `code_challenge`, `state`) are not read. It reads an OAuth form as well
+(`grant_type=…&client_secret=…`). `bearer-token` also
 reads the `Token` scheme (`Authorization: Token …`).
 
 `basic-auth-header` finds an `Authorization: Basic` value, but only when it is
