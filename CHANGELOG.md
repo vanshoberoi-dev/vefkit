@@ -216,6 +216,8 @@ release notes can credit its author.
 - `generic-secret` also reads `token := "…"` (Go), `'password' => '…'` (PHP, Ruby),
   `token: String = "…"` (a declared type) and `define('DB_PASSWORD', '…')`. There the
   value needs two digits, because code gives many constants a name in that way.
+- Claude Code pages no longer show colour codes (`[31m`) in tool results, or the
+  `<artifact-view-context>` block the app puts in front of a prompt typed on an artifact.
 - `vefkit archive` stopped with "Maximum call stack size exceeded" when one source had
   more than about 120,000 new or changed files.
 - `vefkit archive` no longer deletes a file for good. With `"mirror": true` a file in an

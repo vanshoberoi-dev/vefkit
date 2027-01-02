@@ -92,6 +92,19 @@ function withoutReminders(text: string): string {
   }
 }
 
+// Where the person was on an artifact page, which the app puts in front of what they typed there.
+const VIEW_CONTEXT = /^\s*<artifact-view-context(?: [\w-]{1,40}="[^"]{0,1000}")*>/;
+
+function withoutViewContext(text: string): string {
+  const open = VIEW_CONTEXT.exec(text);
+  const close = "</artifact-view-context>";
+  const end = open ? text.indexOf(close, open[0].length) : -1;
+  return end < 0 ? text : text.slice(end + close.length).trimStart();
+}
+
+// Colours and cursor moves in the output of a command; on a page they are noise such as "[31m".
+const TERMINAL_CODES = /\x1b(?:\[[0-?]{0,64}[ -/]{0,8}[@-~]|\][^\x07\x1b]{0,1000}(?:\x07|\x1b\\))/g;
+
 const COMMAND_TAGS = ["command-name", "command-message", "command-args"];
 const NOTICE_TAGS = ["local-command-stdout", "local-command-stderr", "local-command-caveat", "task-notification", "side-sessions-event", "ide_opened_file", "ide_selection"];
 // `!command` typed at the prompt, with what it printed
@@ -186,7 +199,7 @@ function harnessRecord(text: string): HarnessRecord[] | null {
 }
 
 /** The text of a user turn on a page, or "" when Claude Code or another session wrote it. */
-export const typedInClaude = (text: string) => (harnessRecord(text) || IMAGES_ONLY.test(text.trim()) ? "" : text);
+export const typedInClaude = (text: string) => (harnessRecord(text) || IMAGES_ONLY.test(text.trim()) ? "" : withoutViewContext(text));
 
 /** Pure conversion. Only explicitly supported content blocks enter the document. */
 export function renderSession(lines: Iterable<string>, maxBytes: number, toolResultLines = 20): Buffer {
@@ -218,7 +231,7 @@ export function renderSession(lines: Iterable<string>, maxBytes: number, toolRes
     const say = (raw: string) => {
       // Claude Code writes this reply itself when a turn needs no answer
       if (role !== "User") return synthetic && raw === "No response requested." ? undefined : page.append(role, raw);
-      const text = withoutReminders(raw);
+      const text = withoutViewContext(withoutReminders(raw));
       const harness = harnessRecord(text);
       if (!harness) return meta ? undefined : page.append(role, text);
       for (const record of harness) {
@@ -240,7 +253,7 @@ export function renderSession(lines: Iterable<string>, maxBytes: number, toolRes
       if (meta) continue;
       if (block.type === "tool_use" && typeof block.name === "string") page.append("Tool", block.name);
       if (block.type === "tool_result") {
-        page.append("Tool result", ...excerpt(resultText(block.content).replace(/\r\n?/g, "\n").replace(/\n$/, "")));
+        page.append("Tool result", ...excerpt(resultText(block.content).replace(TERMINAL_CODES, "").replace(/\r\n?/g, "\n").replace(/\n$/, "")));
       }
     }
     if (role === "User" && !meta) page.images((content as unknown[]).filter((block) => isRecord(block) && block.type === "image").length);

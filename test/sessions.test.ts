@@ -7,7 +7,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { renderIndex, renderSession, sessionEntry, sessionLines } from "../src/archive/claude.js";
+import { renderIndex, renderSession, sessionEntry, sessionLines, typedInClaude } from "../src/archive/claude.js";
 import { SessionSkip } from "../src/archive/session-page.js";
 import { runArchive } from "../src/archive/run.js";
 import { newDecodeBudget } from "../src/archive/base64.js";
@@ -54,6 +54,24 @@ test("injected system reminders are left out and do not become the index title",
   assert.ok(Date.now() - started < 2000);
   // a record that holds nothing else adds no empty section
   assert.throws(() => renderSession([user(reminder)], 4096), /no supported/);
+});
+
+test("terminal codes and the view context of an artifact stay out of a page", () => {
+  const result = (content: string) => JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content }] } });
+  const view = '<artifact-view-context artifact="a-1">\n{"tab":"2"}\n(not typed by the user)\n</artifact-view-context>\n';
+  const page = renderSession([user(view + "Make it green"), result("\x1b[1;31mred\x1b[0m \x1b]8;;https://x.invalid\x07link\x1b]8;;\x07 \x1b[2Karr[0]")], 4096).toString();
+  assert.match(page, /## User\n\n    Make it green\n/);
+  assert.match(page, /## Tool result\n\n    red link arr\[0\]\n/);
+  assert.doesNotMatch(page, /view-context|not typed/);
+  // a page from before is no page that lost a message
+  assert.equal(typedInClaude(view + "Make it green"), "Make it green");
+  // typed text that mentions the tag, and an unclosed one, are kept
+  for (const text of ["Why <artifact-view-context>x</artifact-view-context>?", '<artifact-view-context artifact="a"> what is this']) {
+    assert.ok(renderSession([user(text)], 4096).toString().includes(text));
+  }
+  const started = Date.now();
+  renderSession([result("\x1b[".repeat(400_000) + "\x1b]".repeat(400_000))], 8 * 1024 * 1024);
+  assert.ok(Date.now() - started < 2000);
 });
 
 test("slash commands become one line, command output and task notices are left out", () => {
