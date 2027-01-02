@@ -61,6 +61,7 @@ function buildSamples(): Record<string, RuleSample> {
     "cloudflare-token": whole("cfut_" + rep(MIXED, 40)),
     "npm-token": whole("npm" + "_" + rep(MIXED, 36)),
     "notion-token": whole("ntn" + "_" + rep("0123456789", 11) + rep(MIXED, 35)),
+    "linear-key": whole("lin" + "_api_" + rep(MIXED, 40)),
     "vault-token": whole("hv" + "s." + rep(MIXED, 24)),
     "tailscale-key": whole("tskey-" + "auth-" + rep("k123456CNTRL", 12) + "-" + rep(MIXED, 20)),
     "supabase-secret-key": whole("sb_" + "secret_" + rep(MIXED + "_-", 24)),

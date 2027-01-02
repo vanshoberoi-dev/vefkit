@@ -160,6 +160,9 @@ release notes can credit its author.
   (closes #294). By @rajatkolhapure in #308.
 - Secret scan: new rule `notion-token` detects Notion tokens (`ntn_` followed
   by 11 digits and 35 alphanumeric characters) (closes #309). By @vanshoberoi-dev in #313.
+- Secret scan: new rule `linear-key` detects Linear personal API keys
+  (`lin_api_` followed by 40 alphanumeric characters) (closes #310).
+  By @vanshoberoi-dev in #314.
 
 ### Changed
 
